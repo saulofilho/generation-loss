@@ -2,9 +2,103 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GENERATION LOSS</title>
-<meta http-equiv="refresh" content="0; url=moodboard/">
-<link rel="canonical" href="moodboard/">
+<meta name="description" content="Run pictures and video through simulated video gear: camera and codec, NTSC signal, VHS tape, TV and CRT. In the browser, nothing uploaded.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Narrow:wght@500;700&family=Courier+Prime:wght@400;700&family=IBM+Plex+Mono:wght@400;600&family=Inter+Tight:wght@400;600;800&family=Permanent+Marker&display=swap" rel="stylesheet">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app/app.css">
 </head>
-<body><p>Moving to the <a href="moodboard/">mood board</a>.</p></body>
+<body data-theme="c">
+<div class="app" id="app">
+  <header class="tb">
+    <div class="brand">
+      <span class="scr t-a" aria-hidden="true"></span>
+      <h1><span class="t-a">GEN·LOSS<small>SIGNAL BENCH</small></span><span class="t-b">GEN LOSS <em>VIDEO</em></span><span class="t-c">GENERATION LOSS</span></h1>
+      <span class="tag t-b">OPEN 7 DAYS · 10 AM TO MIDNIGHT</span>
+      <span class="tag t-c">SERVICE MANUAL · SECTION 3 · SIGNAL PATH</span>
+    </div>
+    <div class="tools">
+      <button type="button" id="btn-open">Open</button>
+      <input type="file" id="file" accept="image/*,video/*,.mov,.mkv" hidden>
+      <button type="button" id="btn-camera">Camera</button>
+      <select id="pattern" aria-label="Test pattern"><option value="">Test pattern</option></select>
+      <details class="menu" id="preset-menu">
+        <summary>Preset</summary>
+        <div class="menu-body">
+          <button type="button" data-act="save">Save preset…</button>
+          <button type="button" data-act="load">Load preset…</button>
+          <button type="button" data-act="share">Copy share link</button>
+          <button type="button" data-act="reset">Reset everything</button>
+        </div>
+      </details>
+      <input type="file" id="preset-file" accept=".json,application/json" hidden>
+      <button type="button" id="btn-compare" aria-pressed="false">Compare</button>
+      <button type="button" id="btn-animate" disabled title="Keyframes arrive in Phase 6">Animate</button>
+      <button type="button" id="btn-export" class="primary" disabled title="Export arrives in Phase 6">Export</button>
+    </div>
+    <div class="themes" role="radiogroup" aria-label="Theme">
+      <button type="button" role="radio" data-pick="a" aria-checked="false" title="Signal bench: rack gear and live scopes">A · Bench</button>
+      <button type="button" role="radio" data-pick="b" aria-checked="false" title="Late fee: a neighbourhood video store">B · Store</button>
+      <button type="button" role="radio" data-pick="c" aria-checked="false" title="Service manual: paper, diagrams, parts list">C · Manual</button>
+    </div>
+    <span class="scr t-a" aria-hidden="true"></span>
+  </header>
+
+  <main class="pv">
+    <div class="pv-frame">
+      <div class="well" id="well">
+        <canvas id="view" aria-label="Preview"></canvas>
+        <div class="drop" aria-hidden="true"><span>Drop an image or a video</span></div>
+      </div>
+      <div class="sleeve-foot t-b" aria-hidden="true"><span class="sleeve-title">GENERATION LOSS</span><span class="rating">R</span></div>
+      <div class="price t-b" aria-hidden="true">$2.99<small>3 NIGHTS</small></div>
+    </div>
+    <div class="pv-cap" id="caption" aria-live="polite"></div>
+    <div class="transport" id="transport" hidden>
+      <button type="button" id="play" aria-pressed="false">Play</button>
+      <input type="range" id="scrub" min="0" max="1" step="any" value="0" aria-label="Position">
+      <span class="counter" id="time">0:00.00</span>
+    </div>
+  </main>
+
+  <aside class="sb" aria-label="Signal chain">
+    <div class="decor t-a scopes">
+      <figure><canvas id="wfm" width="360" height="180"></canvas><figcaption>WFM · LUMA · IRE</figcaption></figure>
+      <figure><canvas id="vec" width="180" height="180"></canvas><figcaption>VECTOR</figcaption></figure>
+    </div>
+    <div class="decor t-b">
+      <h2 class="shelf-h">TAPES</h2>
+      <div class="shelf" id="shelf"></div>
+    </div>
+    <div class="decor t-c">
+      <h2 class="fig">FIG. 3-3 · SIGNAL PATH</h2>
+      <ol class="chain" id="chain"></ol>
+    </div>
+    <div id="stages"></div>
+    <p class="rewind t-b">PLEASE REWIND</p>
+  </aside>
+
+  <footer class="tl">
+    <span class="tl-note">Timeline and keyframes arrive in Phase 6.</span>
+    <span class="status" id="status"></span>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<div class="nogpu" id="nogpu" hidden>
+  <div>
+    <h2>WebGPU needed</h2>
+    <p id="nogpu-msg"></p>
+    <p>GENERATION LOSS runs its simulation on the graphics card through WebGPU: Chrome or Edge 113+, Safari 26+,
+      or Firefox 141+. Your pictures never leave your computer.</p>
+    <p><a href="moodboard/">See the mood board</a></p>
+  </div>
+</div>
+
+<script type="module" src="app/main.js"></script>
+</body>
 </html>

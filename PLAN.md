@@ -153,7 +153,7 @@ Each phase ends with something usable, tested, and shown on the page.
 
 | Phase | What | Done when |
 |---|---|---|
-| 0 | Skeleton: WebGPU setup, load image/video/webcam, pass-through chain, compare split, param schema → sidebar, preset JSON, test patterns, Playwright harness | A dropped video plays through an empty chain at full speed, tests green |
+| 0 ✅ | Skeleton: WebGPU setup, load image/video/webcam, pass-through chain, compare split, param schema → sidebar, preset JSON, test patterns, Playwright harness | A dropped video plays through an empty chain at full speed, tests green |
 | 1 | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
 | 2 | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
 | 3 | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
@@ -165,6 +165,21 @@ Each phase ends with something usable, tested, and shown on the page.
 
 Phase 1 comes first because the CRT is the most visible payoff and it forces
 the preview, scaling and export-size questions early.
+
+### Phase 0 notes (done 2026-12-12)
+
+- Plain ES modules in `docs/`, no build step. Textures hold gamma-encoded
+  values; the canvas format is non-sRGB, so values reach the screen as stored.
+- Work textures are `rgba16float` (ping-pong pair); stages are compute passes.
+  An identity stage exists only as a test hook (`engine.debugIdentityPasses`).
+- Crop is the first real stage (aspect, zoom, centre). The work picture is
+  capped at 2048 px on its long edge.
+- Video frame index = round(mediaTime × 30), the `frame` every stage seeds from.
+- Tests: `npm test` (Node, 17) and `npm run test:gpu` (headless Chrome with
+  WebGPU, 10): identity Δ0 on all six patterns, determinism, crop, share link,
+  video at 30 fps with one render per frame, no console errors.
+- Theme buttons use `data-pick`, never `data-theme`: theme tokens are scoped
+  by `[data-theme=…]`, and a button carrying that attribute picks them up.
 
 ## Licensing and credits
 

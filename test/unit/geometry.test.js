@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cropRect, fitRect, MAX_WORK_EDGE } from "../../docs/app/geometry.js";
+
+const C = (o) => Object.assign({ aspect: "source", zoom: 1, x: 0.5, y: 0.5 }, o);
+
+test("healthy crop is the whole source", () => {
+  assert.deepEqual(cropRect(640, 480, C()), { ox: 0, oy: 0, ew: 1, eh: 1, outW: 640, outH: 480 });
+});
+
+test("square crop of a 4:3 source is centred", () => {
+  const r = cropRect(640, 480, C({ aspect: "1:1" }));
+  assert.equal(r.outW, 480); assert.equal(r.outH, 480);
+  assert.equal(r.ox * 640, 80); assert.equal(r.oy, 0);
+});
+
+test("portrait crop and zoom", () => {
+  const r = cropRect(1920, 1080, C({ aspect: "9:16", zoom: 2 }));
+  assert.equal(r.outH, 540);
+  assert.equal(r.outW, Math.round(1080 * 9 / 16 / 2));
+});
+
+test("crop stays inside the source", () => {
+  const r = cropRect(640, 480, C({ aspect: "1:1", x: 0 }));
+  assert.equal(r.ox, 0);
+  const s = cropRect(640, 480, C({ zoom: 2, x: 1, y: 1 }));
+  assert.equal(s.ox, 0.5); assert.equal(s.oy, 0.5);
+});
+
+test("huge sources are capped", () => {
+  const r = cropRect(7680, 4320, C());
+  assert.equal(r.outW, MAX_WORK_EDGE);
+  assert.equal(r.outH, Math.round(4320 * MAX_WORK_EDGE / 7680));
+});
+
+test("fitRect letterboxes and snaps to integers", () => {
+  assert.deepEqual(fitRect(320, 240, 1000, 1000), { x: 0, y: 125, w: 1000, h: 750, scale: 1000 / 320 });
+  const r = fitRect(320, 240, 1000, 1000, 0, true);
+  assert.equal(r.scale, 3); assert.equal(r.w, 960); assert.equal(r.x, 20);
+  assert.equal(fitRect(320, 240, 200, 200, 0, true).scale, 200 / 320); // smaller than the view: no snap
+});
