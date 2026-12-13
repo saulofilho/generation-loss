@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STAGES, paramRef } from "../../docs/app/schema.js";
 import {
-  defaultLook, normalizeLook, setParam, isHealthy, diffFromDefault, looksEqual,
+  defaultLook, healthyLook, normalizeLook, setParam, isHealthy, diffFromDefault, looksEqual,
   toPreset, fromPreset, encodeShare, decodeShare, parseHash, buildHash,
 } from "../../docs/app/look.js";
 
@@ -40,10 +40,23 @@ test("parts-list refs are unique", () => {
   assert.equal(paramRef(0, 0), "R101");
 });
 
-test("the default look normalizes to itself and is healthy", () => {
+test("the default look normalizes to itself", () => {
   const d = defaultLook();
   assert.deepEqual(normalizeLook(d), d);
-  for (const s of STAGES) assert.ok(isHealthy(d, s.id), s.id);
+  assert.ok(isHealthy(d, "crop"));
+});
+
+test("the healthy look is valid, all on, and healthy everywhere", () => {
+  const h = healthyLook();
+  assert.deepEqual(normalizeLook(h), h);
+  for (const s of STAGES) { assert.equal(h[s.id].on, true, s.id); assert.ok(isHealthy(h, s.id), s.id); }
+});
+
+test("ready stages have params; the CRT opens with a visible look", () => {
+  for (const s of STAGES) if (s.ready && s.id !== "crop") assert.ok(s.params.length > 0, s.id);
+  const d = defaultLook();
+  assert.ok(!isHealthy(d, "crt") && d.crt.on, "the default CRT should show something");
+  assert.equal(d.downscale.width, "320");
 });
 
 test("normalizeLook clamps, drops unknowns and rejects bad choices", () => {
@@ -78,6 +91,7 @@ test("diffFromDefault keeps only changes", () => {
   assert.deepEqual(diffFromDefault(defaultLook()), {});
   const l = setParam(setParam(defaultLook(), "crop", "aspect", "1:1"), "vcr", "on", true);
   assert.deepEqual(diffFromDefault(l), { crop: { aspect: "1:1" }, vcr: { on: true } });
+  assert.deepEqual(diffFromDefault(healthyLook()).crt.scanlines, 0);
 });
 
 test("presets round-trip and refuse foreign files", () => {
@@ -94,6 +108,7 @@ test("share links round-trip, stay short and survive garbage", () => {
   const s = encodeShare(l);
   assert.match(s, /^[A-Za-z0-9_-]+$/);
   assert.ok(s.length < 80, s);
+  assert.ok(encodeShare(healthyLook()).length < 400);
   assert.ok(looksEqual(decodeShare(s), l));
   assert.equal(decodeShare("!!!not base64"), null);
   assert.deepEqual(decodeShare(""), defaultLook());

@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const THEMES = ["a", "b", "c"];
 const VIDEO_FPS = 30; // the frame index stages see for video: round(time × 30)
 
-const state = { look: defaultLook(), theme: "c", source: null, compare: false, split: 0.5, dirty: true, newFrame: false };
+const state = { look: defaultLook(), theme: "c", source: null, compare: false, integer: false, split: 0.5, dirty: true, newFrame: false };
 const stats = { rendered: 0, videoFrames: 0, fps: 0, _count: 0, _t0: performance.now() };
 let engine = null;
 
@@ -80,7 +80,7 @@ async function useSource(promise) {
 function updateCaption() {
   const s = state.source, cap = $("caption");
   if (!s || !engine) { cap.textContent = ""; return; }
-  const { w, h } = engine.outputSize.w ? engine.outputSize : { w: s.width, h: s.height };
+  const { w, h } = engine.signalSize.w ? engine.signalSize : { w: s.width, h: s.height };
   const size = `${w} × ${h}`;
   if (state.theme === "a") cap.textContent = `CH A · ${s.kind === "camera" ? "CAMERA" : s.kind === "video" ? "VIDEO" : "STILL"} IN · ${size} · ${s.name.toUpperCase()}`;
   else if (state.theme === "b") { cap.innerHTML = ""; cap.append("Now playing: ", Object.assign(document.createElement("span"), { className: "mk", textContent: s.name })); }
@@ -159,6 +159,13 @@ function splitFromEvent(e) {
   engine.setView({ split: state.split }); state.dirty = true;
 }
 
+function setInteger(on) {
+  state.integer = on;
+  $("btn-integer").setAttribute("aria-pressed", String(on));
+  try { localStorage.setItem("gl.integer", on ? "1" : "0"); } catch {}
+  engine.setView({ integer: on }); state.dirty = true;
+}
+
 function setCompare(on) {
   state.compare = on;
   $("btn-compare").setAttribute("aria-pressed", String(on));
@@ -174,20 +181,21 @@ function tick() {
   resize();
   const live = state.source && state.source.kind !== "image";
   if (!state.dirty && !(live && state.newFrame)) return;
-  const sizeBefore = `${engine.outputSize.w}x${engine.outputSize.h}`;
+  const sizeBefore = `${engine.signalSize.w}x${engine.signalSize.h}`;
   engine.render();
   state.dirty = false; state.newFrame = false;
   stats.rendered++; stats._count++;
-  if (`${engine.outputSize.w}x${engine.outputSize.h}` !== sizeBefore) updateCaption();
+  if (`${engine.signalSize.w}x${engine.signalSize.h}` !== sizeBefore) updateCaption();
   if (state.theme === "a" && !scopeBusy && engine.final && (stats.rendered % 3 === 0 || !live)) {
     scopeBusy = true;
-    engine.readPixels("final", 160).then((img) => { drawWaveform($("wfm"), img); drawVectorscope($("vec"), img); })
+    engine.readPixels("signal", 160).then((img) => { drawWaveform($("wfm"), img); drawVectorscope($("vec"), img); })
       .catch(() => {}).finally(() => { scopeBusy = false; });
   }
   updateTransport();
   const now = performance.now();
   if (now - stats._t0 > 1000) { stats.fps = Math.round(stats._count * 1000 / (now - stats._t0)); stats._count = 0; stats._t0 = now; }
-  $("status").textContent = `${engine.outputSize.w} × ${engine.outputSize.h} · ${live ? stats.fps + " fps · " : ""}${engine.gpuName}`;
+  const sig = engine.signalSize, scr = engine.screenSize;
+  $("status").textContent = `${sig.w} × ${sig.h} lines → ${scr.w} × ${scr.h} screen · ${live ? stats.fps + " fps · " : ""}${engine.gpuName}`;
 }
 
 // ---------- start ----------
@@ -203,6 +211,7 @@ function wire() {
   $("btn-camera").addEventListener("click", () => useSource(fromCamera().catch((e) => { throw new Error(`Camera: ${e.message}`); })));
   $("pattern").addEventListener("change", (e) => { if (e.target.value) useSource(Promise.resolve(fromPattern(e.target.value))); });
   $("btn-compare").addEventListener("click", () => setCompare(!state.compare));
+  $("btn-integer").addEventListener("click", () => setInteger(!state.integer));
   for (const b of document.querySelectorAll("#preset-menu [data-act]")) b.addEventListener("click", () => presetAction(b.dataset.act));
   $("preset-file").addEventListener("change", async (e) => {
     const f = e.target.files[0]; e.target.value = "";
@@ -246,6 +255,8 @@ async function start() {
   }
   engine.lost.then((info) => { if (info.reason !== "destroyed") { $("nogpu-msg").textContent = `The graphics device was lost (${info.message}). Reload the page.`; $("nogpu").hidden = false; } });
   setTheme(state.theme);
+  let int = null; try { int = localStorage.getItem("gl.integer"); } catch {}
+  setInteger(int === "1");
   applyLook(fromHash.look || defaultLook());
   await document.fonts.ready;
   await useSource(Promise.resolve(fromPattern("card")));
@@ -256,8 +267,10 @@ async function start() {
     engine, stats,
     get look() { return state.look; },
     setLook: (l) => applyLook(l),
-    setTheme, setCompare,
+    setTheme, setCompare, setInteger,
     setPattern: (name) => useSource(Promise.resolve(fromPattern(name))),
+    // Swaps the picture but keeps the tube's last frame (persistence tests).
+    swapPattern: (name) => { const s = fromPattern(name); state.source = s; engine.setSource(s, { keepHistory: true }); },
     loadUrl: (url, name = url) => useSource(fromVideoUrl(url, name)),
     get source() { return state.source; },
     renderNow: () => { engine.render(); },

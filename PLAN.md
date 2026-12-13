@@ -154,7 +154,7 @@ Each phase ends with something usable, tested, and shown on the page.
 | Phase | What | Done when |
 |---|---|---|
 | 0 ✅ | Skeleton: WebGPU setup, load image/video/webcam, pass-through chain, compare split, param schema → sidebar, preset JSON, test patterns, Playwright harness | A dropped video plays through an empty chain at full speed, tests green |
-| 1 | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
+| 1 ✅ | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
 | 2 | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
 | 3 | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
 | 4 | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
@@ -180,6 +180,27 @@ the preview, scaling and export-size questions early.
   video at 30 fps with one render per frame, no console errors.
 - Theme buttons use `data-pick`, never `data-theme`: theme tokens are scoped
   by `[data-theme=…]`, and a button carrying that attribute picks them up.
+
+### Phase 1 notes (done 2026-12-13)
+
+- **Downscale**: width presets 256-720 (height from the picture's shape,
+  never upscales). Chunky = exact area average; Smooth = Gaussian prefilter,
+  sigma 0.6 output px. Measured on the multiburst at 640 → 320: 0.5 MHz 0.95,
+  1 MHz 0.83, 2 MHz 0.45, 3 MHz 0.18, 3.58 MHz 0.09, 4.2 MHz 0.03.
+- **CRT** in one compute pass, in linear light (gamma 2.2 decode/encode):
+  barrel curvature with rounded, anti-aliased corners; two nearest scanlines
+  lit by a Gaussian beam, sigma 0.25 line, widening to 0.5 with
+  bloom × sqrt(luma); sideways Gaussian (softness) and per-channel offset
+  (convergence); aperture / slot / shadow mask with brightness compensation;
+  glow from a separable blur of the lines in linear light; vignette; gain;
+  persistence = max(new, previous × p) from a two-texture history.
+- All healthy = nearest-neighbour upscale by a whole number (Δ0 on all seven
+  patterns).
+- Preview draws the tube at the screen's own pixels ("fit"), or the largest
+  whole multiple ("integer", toolbar). Exports will use **Export scale**
+  (2-8×, default 4). Output capped at 4096 px.
+- Scopes (theme A) read the signal going into the tube, not the tube.
+- New test pattern: **Sprite**, our own pixel cassette on a dark ground.
 
 ## Licensing and credits
 

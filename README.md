@@ -5,10 +5,13 @@ digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 0 (skeleton).** The app opens images, videos, the webcam and
-six test patterns, crops them, and shows them through an empty chain in one
-of three switchable themes: **A · Signal bench**, **B · Late fee** and
-**C · Service manual**. The simulation stages land phase by phase; see
+**Status: Phase 1 (the tube).** The app opens images, videos, the webcam and
+seven test patterns, crops them, downscales them to a retro resolution
+(smooth or chunky) and shows them on a simulated CRT: a beam that widens with
+brightness, scanline gaps, aperture grille, slot or shadow mask, glow,
+convergence error, curvature, vignette and phosphor persistence. **Integer**
+snaps the scanlines to whole screen pixels. Three switchable themes:
+**A · Signal bench**, **B · Late fee** and **C · Service manual**. The simulation stages land phase by phase; see
 [PLAN.md](PLAN.md) and the [mood board](https://saulofilho.github.io/generation-loss/moodboard/).
 
 Needs WebGPU: Chrome or Edge 113+, Safari 26+, Firefox 141+.
@@ -32,10 +35,14 @@ npm test          # schema, presets, share links, geometry (Node)
 npm run test:gpu  # the real page in headless Chrome with WebGPU
 ```
 
-The GPU tests need Google Chrome installed. They check that every test
-pattern survives the chain unchanged, that the same frame renders to the same
-pixels, the crop, share links, and that a 30 fps video reaches the screen at
-full speed. Screenshots of the three themes go to `test-results/`.
+The GPU tests need Google Chrome installed. They measure: with every knob
+healthy, each test pattern comes out unchanged (the CRT only scales it by a
+whole number); chunky downscale equals the exact block average; smooth
+downscale keeps 0.5 MHz (95%) and removes 4.2 MHz (3%) of the multiburst;
+scanline gaps, and bloom filling them only on bright lines; the aperture
+grille's R, G, B columns; curvature, glow and persistence; integer scale;
+the same frame always rendering to the same pixels; share links; and a 30 fps
+video reaching the screen at full speed. Screenshots of the three themes go to `test-results/`.
 
 ## Layout
 

@@ -28,6 +28,34 @@ export function cropRect(srcW, srcH, crop) {
   return { ox, oy, ew, eh, outW, outH };
 }
 
+// The size after Downscale: the chosen width, the height from the picture's
+// shape. It never scales up.
+export function downscaleSize(w, h, width) {
+  if (width === "source") return { w, h };
+  const tw = Number(width);
+  if (!(tw > 0) || tw >= w) return { w, h };
+  return { w: tw, h: Math.max(1, Math.round(tw * h / w)) };
+}
+
+export const MAX_CRT_EDGE = 4096;
+
+// How many screen pixels the tube draws per source pixel. `want` is a number
+// (exports, tests) or, for the preview, "fit" (fill the view exactly) or
+// "integer" (the largest whole multiple that fits). Capped so the output
+// stays under MAX_CRT_EDGE.
+export function crtScale(w, h, want, viewW = 0, viewH = 0) {
+  const cap = MAX_CRT_EDGE / Math.max(w, h);
+  let k;
+  if (want === "fit" || want === "integer") {
+    k = Math.min(viewW / w, viewH / h);
+    if (want === "integer") k = Math.max(1, Math.floor(k));
+  } else k = Number(want);
+  if (!(k > 0)) k = 1;
+  k = Math.min(k, cap);
+  if (want !== "fit") k = Math.max(1, Math.floor(k));
+  return { k, w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+}
+
 // Where a picture of (w, h) sits inside a view of (vw, vh): centred, fitted,
 // with a margin in device pixels. With `integer`, the scale snaps down to a
 // whole multiple when the picture is smaller than the view.

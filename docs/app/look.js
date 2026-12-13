@@ -17,6 +17,18 @@ export function defaultLook() {
   return look;
 }
 
+// Every stage on, every param at its healthy value: must leave the picture
+// untouched (the CRT only scales it up by a whole number). Tested on the GPU.
+export function healthyLook() {
+  const look = {};
+  for (const s of STAGES) {
+    const st = { on: true };
+    for (const p of s.params) st[p.id] = p.healthy;
+    look[s.id] = st;
+  }
+  return look;
+}
+
 function cleanValue(p, v) {
   if (p.type === "range") {
     const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;

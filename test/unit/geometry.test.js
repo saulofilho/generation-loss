@@ -39,3 +39,22 @@ test("fitRect letterboxes and snaps to integers", () => {
   assert.equal(r.scale, 3); assert.equal(r.w, 960); assert.equal(r.x, 20);
   assert.equal(fitRect(320, 240, 200, 200, 0, true).scale, 200 / 320); // smaller than the view: no snap
 });
+
+import { downscaleSize, crtScale, MAX_CRT_EDGE } from "../../docs/app/geometry.js";
+
+test("downscale keeps the shape and never scales up", () => {
+  assert.deepEqual(downscaleSize(640, 480, "320"), { w: 320, h: 240 });
+  assert.deepEqual(downscaleSize(1920, 1080, "256"), { w: 256, h: 144 });
+  assert.deepEqual(downscaleSize(640, 480, "source"), { w: 640, h: 480 });
+  assert.deepEqual(downscaleSize(300, 200, "320"), { w: 300, h: 200 });
+});
+
+test("CRT scale: export, fit and integer", () => {
+  assert.deepEqual(crtScale(320, 240, 4), { k: 4, w: 1280, h: 960 });
+  const f = crtScale(320, 240, "fit", 1000, 700);
+  assert.equal(f.h, 700); assert.equal(f.w, Math.round(320 * 700 / 240));
+  assert.deepEqual(crtScale(320, 240, "integer", 1000, 700), { k: 2, w: 640, h: 480 });
+  assert.equal(crtScale(320, 240, "integer", 100, 100).k, 1);
+  const big = crtScale(1920, 1080, 4);
+  assert.ok(big.w <= MAX_CRT_EDGE && big.k === 2, JSON.stringify(big));
+});

@@ -110,8 +110,49 @@ function card(c, w, h) {
   x.strokeStyle = "#fff"; x.lineWidth = 4; x.beginPath(); x.arc(cx, cy, R, 0, TAU); x.stroke();
 }
 
+// A pixel-art sprite on a dark ground: what a console sent to a TV. Bright,
+// hard edges on black are where the tube shows most. Our own character: a
+// little cassette with eyes, its reels below.
+export const SPRITE = [
+  "..oooooooooooo..",
+  ".oooooooooooooo.",
+  ".occcccccccccco.",
+  ".oc.ww....ww.co.",
+  ".oc.wk....wk.co.",
+  ".oc....kk....co.",
+  ".occcccccccccco.",
+  ".oooooooooooooo.",
+  ".oo..ww..ww..oo.",
+  ".oo..ww..ww..oo.",
+  ".oooooooooooooo.",
+  "..oooooooooooo..",
+];
+const SPRITE_INK = { o: "#ff7a1a", c: "#f6efdc", w: "#ffffff", k: "#101010" };
+
+function sprite(c, w, h) {
+  const x = c.getContext("2d");
+  x.fillStyle = "#0a0b1a"; x.fillRect(0, 0, w, h);
+  const star = (sx, sy, col) => { x.fillStyle = col; x.fillRect(sx, sy, 4, 4); };
+  for (let i = 0; i < 40; i++) star((i * 157) % w & ~3, (i * 89 + 23) % Math.round(h * 0.6) & ~3, i % 5 ? "#5a5f8a" : "#ffffff");
+  const put = (ox, oy, px) => {
+    SPRITE.forEach((row, ry) => [...row].forEach((ch, rx) => {
+      if (SPRITE_INK[ch]) { x.fillStyle = SPRITE_INK[ch]; x.fillRect(ox + rx * px, oy + ry * px, px, px); }
+    }));
+  };
+  put(Math.round(w / 2 - 64), Math.round(h * 0.3), 8);
+  put(Math.round(w * 0.12), Math.round(h * 0.62), 4);
+  put(Math.round(w * 0.76), Math.round(h * 0.6), 4);
+  x.fillStyle = "#2e7d32"; x.fillRect(0, Math.round(h * 0.82), w, h);
+  x.fillStyle = "#56c25a"; x.fillRect(0, Math.round(h * 0.82), w, 8);
+  for (let gx = 0; gx < w; gx += 32) { x.fillStyle = "#1b4d1e"; x.fillRect(gx, Math.round(h * 0.82) + 16, 16, 8); }
+  x.fillStyle = "#ffffff"; x.font = `700 ${Math.round(h / 20)}px "IBM Plex Mono", monospace`;
+  x.textAlign = "left"; x.textBaseline = "top"; x.fillText("1UP 004270", Math.round(w * 0.05), Math.round(h * 0.05));
+  x.fillStyle = "#ffd23a"; x.textAlign = "right"; x.fillText("HI 010000", Math.round(w * 0.95), Math.round(h * 0.05));
+}
+
 export const PATTERNS = {
   card: { label: "Test card", draw: card },
+  sprite: { label: "Sprite", draw: sprite },
   bars: { label: "Colour bars", draw: bars },
   multiburst: { label: "Multiburst", draw: multiburst },
   zoneplate: { label: "Zone plate", draw: zoneplate },
