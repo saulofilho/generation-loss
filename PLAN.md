@@ -1,0 +1,207 @@
+# GENERATION LOSS (working name): plan
+
+A browser tool that runs images and video through **simulated video gear**: a
+digital camera and its codec, an NTSC composite signal, a VHS tape in a VCR, a
+TV set that glitches, and a CRT screen. Inspired by NTSCRT (finnmckenty, MIT),
+but written from scratch for the web: no install, a site on GitHub Pages, and
+exports of PNG, GIF and MP4 from the page.
+
+The rule that makes it good: **nothing is drawn on top**. Each stage simulates
+the gear, so the artifacts come out of the simulation and combine the way real
+ones did (a dropout on the tape is then smeared by the TV's chroma filter, then
+lit by the CRT's phosphors).
+
+**The whole project is in English** (code, docs, UI, site). The folder name is
+provisional until a name is chosen (see "Names" at the end). Dev port: **9023**.
+
+## The chain
+
+```
+source (image / video / webcam)
+  → crop
+  → digital camera + codec      (sensor, DCT, keyframes, packet loss, datamosh)
+  → NTSC encode at 4×fsc        (YIQ, 3.58 MHz subcarrier, composite noise)
+  → downscale to retro width    (256 / 320 / 640 / any)
+  → VHS record + playback       (FM luma, color-under, tape surface, heads, servo)
+  → TV                          (RF tuner, sync, vertical hold, snow, decoder)
+  → CRT                         (beam, scanlines, mask, glow, curvature, persistence)
+  → screen / export
+```
+
+Every stage can be switched off, and with every knob "healthy" a stage leaves
+the picture untouched (tested).
+
+## Platform: WebGPU in the browser
+
+- **WebGPU compute** for the signal stages. Analog signal work is 1D and
+  sequential along a scanline (IIR filters, FM demod, sync), so the natural
+  shape is **one GPU thread per scanline**, ~480 lines × a few hundred frames.
+  Fragment shaders can't do that well; compute can.
+- **Fragment shaders** for the CRT (2D, per pixel) and the final composite.
+- **WebCodecs** to decode video frame by frame (exact seeking) and to encode
+  MP4 (H.264) out; `mediabunny` (or `mp4-muxer`) muxes it with the source audio.
+- **GIF**: own encoder in a Worker (median-cut palette per clip + ordered or
+  error-diffusion dither, options exposed).
+- WebGPU is in Chrome/Edge, Safari 26 and Firefox 141+. No fallback renderer:
+  the page says so clearly when WebGPU is missing.
+
+### Determinism
+
+Same settings + same source + same frame number → **same pixels**. All noise
+comes from a seeded hash (`pcg3d(seed, frame, line)`), never `Math.random`.
+This makes preview = export, presets reproducible, and the tests possible.
+
+### One schema for every control
+
+Each stage declares its parameters once (`id`, range, default, healthy value,
+unit, one-line meaning, which switch gates it). From that single schema come:
+the sidebar UI, preset JSON, keyframe interpolation, URL sharing and, later,
+the CLI/MCP `describe` command.
+
+## Stages in detail
+
+### 1. Digital camera + codec
+- **Sensor**: 3-chip, Bayer mosaic (webcam: zipper + false color), or 90s
+  1-chip camcorder (line-delayed color, edge fringes). Sensor noise and
+  low-light gain grain, vertical smear on highlights.
+- **Codec**: 8×8 (or 4/16) DCT with quality tables, chroma subsampling, I/P
+  frames with block-matching motion; **packet loss** that persists until the
+  next keyframe; **datamosh** (drop the I-frame, keep the vectors); added motion
+  (pan/zoom/swirl) so stills can datamosh. A "Video 1" mode: two-color 4×4
+  blocks, 15-bit color. Bitrate budget with a buffer.
+- **Generations**: recompress N times with a small shift each time.
+- Formats as presets: Webcam 2005, Video call, MiniDV, Early web, CD-ROM.
+
+### 2. NTSC composite signal
+- RGB → YIQ, modulate I/Q on the subcarrier, sampled at **4×fsc (14.318 MHz),
+  910 samples per line**, with the correct phase advance per line and frame so
+  dot crawl crawls.
+- Decoder choice: notch filter (cheap TV: rainbows on fine stripes) or comb
+  filter (cleaner, hanging dots on vertical color edges).
+- Chroma bandwidth limits (I 1.3 MHz, Q 0.4 MHz), chroma delay, ringing from
+  sharp lowpass filters, composite noise, snow, phase error (hue shift).
+
+### 3. VHS tape + VCR
+- **Recording as VHS records**: luma FM-modulated (3.4–4.4 MHz deviation) with
+  limited bandwidth (~3 MHz → ~240 TV lines); chroma heterodyned down to
+  **629 kHz color-under** (~0.5 MHz bandwidth: the color smear).
+- **The tape is a surface**: a 2D defect map in tape coordinates (slanted
+  helical tracks), seeded per cassette. Oxide flaws (dropouts with a spark),
+  scratches at fixed heights, creases, mold bands, Vaseline. Because they live
+  on the tape, they **come back in the same place** and sweep through the
+  picture as the heads cross them.
+- **Two heads with a history**: each head has its own dirt and wear, so
+  alternate fields differ; clogs build up from a shedding tape and knock loose.
+  Head-switching noise at the bottom of the frame.
+- **Transport**: tracking servo following the control track, tension skew at
+  the top, sticky-tape lurch, worn-transport wobble (wow/flutter on H timing),
+  tracking knob that brings in noise bars, search mode.
+- **Speeds** SP / LP / EP (narrower tracks → more noise and crosstalk).
+- **Generations**: dub tape to tape over composite, up to 3 times.
+- Tape and deck presets: Brand new, Used, Worn, Moldy, Chewed, Bootleg… /
+  Clean, Dirty heads, Worn transport, Neglected.
+
+### 4. TV set
+- **RF input**: the signal through an antenna socket (console-style): tuner
+  noise, edge fringes that crawl, mistuning (haze, color that fades and drops).
+- **Sync circuits simulated**: losing H-sync tears lines; losing V-sync makes
+  the picture roll; a weak signal bends the top (flagging). With healthy knobs,
+  untouched.
+- Color, sharpness, tuner smear.
+
+### 5. CRT
+- Own shaders (no RetroArch code): beam profile that widens with brightness
+  (scanlines thin in darks, bloom in whites), aperture grille / slot / shadow
+  mask, halation and glow, barrel curvature with vignette and rounded corners,
+  phosphor persistence (short trail), convergence error, interlace.
+- **Integer scale** and a "snap to scanline grid" size for exports.
+
+## The app
+
+- One page: preview on the left with a **compare split** (drag the line),
+  sidebar on the right in signal order, a transport bar for video, a timeline
+  that opens with **Animate**.
+- **Timeline**: keyframes per look, easings (linear, in, out, in-out, hold),
+  length and fps; scrubbing a video seeks the footage.
+- **Export**: PNG (frame), Viewport (what the preview shows, zoom and all),
+  MP4 with audio, GIF (own width/fps, size estimate). Loop count.
+- **Presets** as JSON (whole setup + timeline), bundled looks, a share link
+  (settings in the URL hash, never the media).
+- Drop a file, or use the **webcam** live (a thing a web version can do that is
+  fun: your face through a moldy tape in real time).
+- Media never leaves the computer: everything runs in the page.
+
+## Testing: measured, not eyeballed
+
+Test patterns are generated in code: SMPTE bars, multiburst, zone plate,
+pluge, a 1-pixel grid, a still photo, a short moving clip.
+
+- **Healthy = identity**: each stage with healthy values returns the input
+  within 1/255.
+- **Bandwidth is measured**: run the multiburst through NTSC and VHS and check
+  the response at each frequency against the target curves (VHS luma −3 dB near
+  3 MHz, color-under ~0.5 MHz).
+- **Determinism**: render the same frame twice → byte-identical.
+- **Tape memory**: a flaw at tape position T appears at the same picture spot
+  every time the tape passes T.
+- **Golden frames**: a few hashed renders per preset to catch regressions.
+- Tests run headless in Chrome (Playwright) against the same engine module.
+
+## Phases
+
+Each phase ends with something usable, tested, and shown on the page.
+
+| Phase | What | Done when |
+|---|---|---|
+| 0 | Skeleton: WebGPU setup, load image/video/webcam, pass-through chain, compare split, param schema → sidebar, preset JSON, test patterns, Playwright harness | A dropped video plays through an empty chain at full speed, tests green |
+| 1 | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
+| 2 | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
+| 3 | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
+| 4 | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
+| 5 | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
+| 6 | **Timeline + export**: keyframes, MP4 with audio, GIF, PNG, Viewport | Export frame = preview frame, byte for byte |
+| 7 | **Site + looks**: landing page, 20+ bundled looks, share links, README | Published on GitHub Pages |
+| 8 | *(optional)* **CLI + MCP**: the engine in Node/Deno with Dawn (`webgpu` package), `render`, `describe`, `looks`, and an MCP server so Claude can build looks | `claude mcp add` works and renders a clip |
+
+Phase 1 comes first because the CRT is the most visible payoff and it forces
+the preview, scaling and export-size questions early.
+
+## Licensing and credits
+
+- Written from scratch. NTSCRT (MIT), ntsc-rs and librashader (MPL-2.0) are
+  references for **what** to simulate; no code is copied. If any algorithm is
+  ported later, check that project's license first and credit it in
+  `LICENSING.md`.
+- Technical sources go in `docs/sources.md` (NTSC/SMPTE 170M, VHS format
+  specs, service manuals), so every number in the code has a citation.
+
+## Look: all three directions, switchable
+
+The mood board (`docs/moodboard/`) proposed three directions. **All three
+ship**, as themes the visitor switches between on the site:
+
+- **A · Signal bench**: rack units, LEDs, live waveform monitor + vectorscope.
+- **B · Late fee**: an invented video store: spines, stickers, tape counter.
+- **C · Service manual**: paper, block diagram, parts-list controls, figures.
+
+Consequences for the build:
+
+- The app's structure (preview, stages in signal order, timeline, export) is
+  one HTML tree; a theme changes CSS tokens, fonts and a few theme-only
+  decorations (A's scopes panel, B's shelf, C's block diagram), never the
+  controls or the engine.
+- The param schema stays the single source: each theme only decides how a
+  control looks (A: knob + readout, B: typed label, C: parts-list row).
+- The chosen theme is kept in `localStorage` and in the share link.
+- The six rules from the mood board apply to every theme (picture is the
+  hero, dark well around the preview, no glitch on the UI, no real brands).
+
+## Open decisions
+
+- **Name** (below).
+- **Repo**: github.com/saulofilho/generation-loss, Pages from `main` `/docs`.
+
+## Names
+
+Ideas: **GENERATION LOSS**, **TRACKING**, **DUB**, **COLOR-UNDER**,
+**HEAD CLOG**, **4×FSC**, **SP/LP/EP**, **BLUE SCREEN AT 3AM**.
