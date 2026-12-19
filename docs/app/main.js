@@ -1,7 +1,7 @@
 // The app: wires the engine, the sources, the sidebar and the themes.
 
 import { Engine, GpuUnavailable } from "./engine.js";
-import { defaultLook, normalizeLook, setParam, toPreset, fromPreset, parseHash, buildHash } from "./look.js";
+import { defaultLook, isHealthy, normalizeLook, setParam, toPreset, fromPreset, parseHash, buildHash } from "./look.js";
 import { fromFile, fromCamera, fromPattern, fromVideoUrl } from "./sources.js";
 import { buildStages, syncStages, buildChain, buildShelf, fillPatternSelect } from "./ui.js";
 import { drawWaveform, drawVectorscope } from "./scopes.js";
@@ -175,11 +175,22 @@ function setCompare(on) {
 
 // ---------- loop ----------
 
+// A still runs like a tape when the look moves on its own (NTSC crawl and
+// noise, the VCR): the frame counter advances at 30 per second.
+const MOVING = ["ntsc", "vcr"];
+const stillClock = { t0: performance.now(), frozen: false };
+function lookMoves() { return MOVING.some((id) => state.look[id].on && !isHealthy(state.look, id)); }
+
 let scopeBusy = false;
 function tick() {
   requestAnimationFrame(tick);
   resize();
-  const live = state.source && state.source.kind !== "image";
+  const running = state.source?.kind === "image" && !stillClock.frozen && lookMoves();
+  if (running) {
+    const f = Math.floor((performance.now() - stillClock.t0) * VIDEO_FPS / 1000);
+    if (f !== engine.frame) { engine.frame = f; state.newFrame = true; }
+  }
+  const live = (state.source && state.source.kind !== "image") || running;
   if (!state.dirty && !(live && state.newFrame)) return;
   const sizeBefore = `${engine.signalSize.w}x${engine.signalSize.h}`;
   engine.render();
@@ -274,6 +285,8 @@ async function start() {
     loadUrl: (url, name = url) => useSource(fromVideoUrl(url, name)),
     get source() { return state.source; },
     renderNow: () => { engine.render(); },
+    // Stops the still clock: tests set engine.frame themselves.
+    freeze: (on = true) => { stillClock.frozen = on; },
   };
 }
 

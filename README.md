@@ -5,15 +5,23 @@ digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 2 (the signal).** The app opens images, videos, the webcam and
-seven test patterns, crops them, sends them down a simulated NTSC composite
-wire (brightness and colour sharing one signal on a 3.58 MHz subcarrier:
-colour bleed, rainbows on fine stripes, crawling dots on colour edges,
-ringing, noise, hue error; notch or comb decoder), downscales them to a retro resolution
-(smooth or chunky) and shows them on a simulated CRT: a beam that widens with
-brightness, scanline gaps, aperture grille, slot or shadow mask, glow,
-convergence error, curvature, vignette and phosphor persistence. **Integer**
-snaps the scanlines to whole screen pixels. Three switchable themes:
+**Status: Phase 3 (the tape).** The app opens images, videos, the webcam and
+seven test patterns, crops them, and runs them through simulated gear:
+
+- **NTSC composite**: brightness and colour share one signal on a 3.58 MHz
+  subcarrier: colour bleed, rainbows on fine stripes, crawling dots on colour
+  edges, ringing, noise, hue error; notch or comb decoder.
+- **Downscale** to a retro resolution, smooth or chunky.
+- **VHS tape and deck**: SP/LP/EP, colour smear, FM noise; dropouts,
+  scratches, creases and mold that live on the tape and come back in the same
+  place; dirty and clogged heads, tracking bars, head-switching noise, up to
+  three generations of dubs.
+- **CRT**: a beam that widens with brightness, scanline gaps, aperture
+  grille, slot or shadow mask, glow, convergence error, curvature, vignette
+  and phosphor persistence. **Integer** snaps the scanlines to whole screen
+  pixels.
+
+Stills run like a tape while the look moves. Three switchable themes:
 **A · Signal bench**, **B · Late fee** and **C · Service manual**. The simulation stages land phase by phase; see
 [PLAN.md](PLAN.md) and the [mood board](https://saulofilho.github.io/generation-loss/moodboard/).
 

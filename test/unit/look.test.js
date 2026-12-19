@@ -123,3 +123,15 @@ test("hash carries theme and look", () => {
   assert.deepEqual(parseHash("#t=z"), { theme: null, look: null });
   assert.equal(buildHash("a", defaultLook()), "#t=a");
 });
+
+import { vcrIdle, SPEEDS } from "../../docs/app/vcr.js";
+import { stageById } from "../../docs/app/schema.js";
+test("VCR: idle only with a lossless recorder and a perfect tape, whatever the cassette", () => {
+  const P = stageById.vcr.params, h = healthyLook().vcr;
+  assert.ok(vcrIdle(h, P));
+  assert.ok(vcrIdle({ ...h, cassette: 42 }, P));
+  assert.ok(!vcrIdle({ ...h, speed: "SP" }, P));
+  assert.ok(!vcrIdle({ ...h, dropouts: 0.1 }, P));
+  assert.ok(!vcrIdle(defaultLook().vcr, P));
+  assert.deepEqual(Object.keys(SPEEDS), stageById.vcr.params.find((p) => p.id === "speed").options);
+});

@@ -54,6 +54,7 @@ const ready = () => page.waitForFunction(() => window.__gl && (window.__gl.engin
 // Helpers installed in the page once it has loaded.
 const HELPERS = `(async () => {
   const L = await import("/app/look.js");
+  window.__gl.freeze?.(true);
   window.__t = {
     healthy: (patch = {}) => {
       const h = L.healthyLook();
@@ -90,7 +91,7 @@ for (const t of ["a", "b", "c"]) {
       stages: document.querySelectorAll(".stage").length, ready: document.querySelectorAll('.stage[data-ready="true"]').length }));
     assert(!info.err, info.err);
     assert(info.theme === t, `theme is ${info.theme}`);
-    assert(info.stages === 7 && info.ready === 4, `${info.stages} stages, ${info.ready} ready`);
+    assert(info.stages === 7 && info.ready === 5, `${info.stages} stages, ${info.ready} ready`);
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(ROOT, `test-results/theme-${t}.png`) });
     assert(errors.length === 0, errors.join(" | "));
@@ -410,6 +411,179 @@ await check("NTSC: a portrait picture uses fewer samples per line (pillarbox)", 
   }, [NT]);
   assert(n === Math.round(754 * (9 / 16) / (4 / 3)), `${n} samples`);
   return `${n} samples per line`;
+});
+
+// ---- VCR (Phase 3) ----
+// A clean SP recording: band limits and colour-under only, every flaw off.
+const VC = `(p = {}) => window.__t.healthy({ vcr: Object.assign({ speed: "SP", generations: 1, noise: 0, dropouts: 0, scratches: 0,
+  creases: 0, mold: 0, headDirt: 0, clogs: 0, tracking: 0, jitter: 0, skew: 0, headSwitch: 0, sharpness: 0, doc: "on" }, p) })`;
+// per-row mean |a - b| of luma
+const ROWDIFF = `(a, b) => { const r = []; for (let y = 0; y < a.height; y++) { let s = 0; for (let x = 0; x < a.width; x++) { const i = (y * a.width + x) * 4;
+  s += Math.abs(0.299 * (a.data[i] - b.data[i]) + 0.587 * (a.data[i + 1] - b.data[i + 1]) + 0.114 * (a.data[i + 2] - b.data[i + 2])); } r.push(s / a.width); } return r; }`;
+
+await check("VCR: luma bandwidth by speed, and the colour-under smear", async () => {
+  const r = await page.evaluate(async ([VC, YIQ]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC), yiq = eval(YIQ);
+    const P = await import("/app/patterns.js");
+    await g.setPattern("multiburst");
+    const amp = (img) => {
+      const groups = P.MULTIBURST_CYCLES.length, gw = img.width / (groups + 1), y = img.height >> 1, out = [];
+      for (let k = 0; k < groups; k++) {
+        let lo = 255, hi = 0;
+        for (let x = Math.round((k + 1.25) * gw); x < Math.round((k + 1.75) * gw); x++) { const Y = yiq(img, x, y)[0]; lo = Math.min(lo, Y); hi = Math.max(hi, Y); }
+        out.push((hi - lo) / 2);
+      }
+      return out;
+    };
+    const src = amp(await g.engine.readPixels("source"));
+    const sp = amp(await T.run(vc(), "signal")).map((v, i) => v / src[i]);
+    const ep = amp(await T.run(vc({ speed: "EP" }), "signal")).map((v, i) => v / src[i]);
+    await g.setPattern("bars");
+    const width = (img, ch) => {
+      // 10-90% width of the green|magenta edge on channel ch (0 Y, 1 I)
+      const e = Math.round(4 * 640 / 7), y = 100, a = yiq(img, e - 40, y)[ch], b = yiq(img, e + 40, y)[ch];
+      let x10 = NaN, x90 = NaN;
+      for (let x = e - 40; x < e + 40; x++) { const f = (yiq(img, x, y)[ch] - a) / (b - a); if (isNaN(x10) && f > 0.1) x10 = x; if (isNaN(x90) && f > 0.9) x90 = x; }
+      return x90 - x10;
+    };
+    const srcImg = await g.engine.readPixels("source"), vhs = await T.run(vc(), "signal");
+    return { mhz: P.MULTIBURST_MHZ, sp, ep, cSrc: width(srcImg, 1), cVhs: width(vhs, 1), yVhs: width(vhs, 0) };
+  }, [VC, YIQ]);
+  const f = (a) => a.map((v) => v.toFixed(2)).join(" ");
+  const k3 = r.mhz.indexOf(3), last = r.mhz.length - 1;
+  assert(r.sp[0] > 0.9 && r.ep[0] > 0.9, `0.5 MHz: SP ${r.sp[0].toFixed(2)}, EP ${r.ep[0].toFixed(2)}`);
+  assert(r.sp[k3] > 0.4 && r.sp[k3] < 0.8, `SP at 3 MHz ${r.sp[k3].toFixed(2)} (−3 dB filter there)`);
+  assert(r.ep[k3] < r.sp[k3] - 0.08, `EP at 3 MHz ${r.ep[k3].toFixed(2)} vs SP ${r.sp[k3].toFixed(2)}`);
+  assert(r.sp[last] < 0.3, `SP still passes 4.2 MHz: ${r.sp[last].toFixed(2)}`);
+  assert(r.cVhs >= 6 && r.cVhs > 3 * Math.max(1, r.cSrc), `colour edge ${r.cVhs} px (source ${r.cSrc})`);
+  assert(r.yVhs * 2 <= r.cVhs, `luma edge ${r.yVhs} px should stay sharper than colour ${r.cVhs} px`);
+  return `SP ${f(r.sp)} · EP ${f(r.ep)} · colour edge ${r.cSrc} → ${r.cVhs} px, luma ${r.yVhs} px`;
+});
+
+await check("VCR: a crease climbs 1.5 lines per field at SP and three times slower at EP", async () => {
+  const r = await page.evaluate(async ([VC, ROWDIFF]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC), rowdiff = eval(ROWDIFF); await g.setPattern("ramp");
+    const profile = async (speed, f) => {
+      g.engine.frame = f;
+      const clean = await T.run(vc({ speed }), "signal"), hit = await T.run(vc({ speed, creases: 1 }), "signal");
+      return rowdiff(hit, clean);
+    };
+    const shift = (a, b) => { // best row shift taking a to b
+      let best = 0, bv = -1;
+      for (let s = -40; s <= 40; s++) { let v = 0; for (let y = 0; y < a.length; y++) { const z = y + s; if (z >= 0 && z < b.length) v += a[y] * b[z]; } if (v > bv) { bv = v; best = s; } }
+      return best;
+    };
+    const out = {};
+    for (const sp of ["SP", "EP"]) { const a = await profile(sp, 40), b = await profile(sp, 46); out[sp] = { shift: shift(a, b), energy: a.reduce((x, y) => x + y, 0) }; }
+    g.engine.frame = 0;
+    return out;
+  }, [VC, ROWDIFF]);
+  const rows = (pitch) => -pitch * 9.58 / 97000 * 262.5 * (480 / 240) * 6;
+  assert(r.SP.energy > 50 && r.EP.energy > 50, `no crease in view: SP ${r.SP.energy.toFixed(0)}, EP ${r.EP.energy.toFixed(0)}`);
+  assert(Math.abs(r.SP.shift - rows(58)) <= 1.5, `SP moved ${r.SP.shift} rows in 6 frames, want ${rows(58).toFixed(1)}`);
+  assert(Math.abs(r.EP.shift - rows(19.3)) <= 1.5, `EP moved ${r.EP.shift} rows in 6 frames, want ${rows(19.3).toFixed(1)}`);
+  return `6 frames: SP ${r.SP.shift} rows (want ${rows(58).toFixed(1)}), EP ${r.EP.shift} (want ${rows(19.3).toFixed(1)})`;
+});
+
+await check("VCR: scratches sit at fixed heights, and a rewound tape replays the same flaws", async () => {
+  const r = await page.evaluate(async ([VC, ROWDIFF]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC), rowdiff = eval(ROWDIFF); await g.setPattern("ramp");
+    const rowsOf = async (f) => {
+      g.engine.frame = f; const clean = await T.run(vc(), "signal"), hit = await T.run(vc({ scratches: 1 }), "signal");
+      return rowdiff(hit, clean).map((v, y) => [v, y]).filter(([v]) => v > 1).map(([, y]) => y);
+    };
+    const frames = [await rowsOf(3), await rowsOf(17), await rowsOf(31)];
+    const a = [...new Set(frames.flat())].sort((x, y) => x - y), b = frames[0].filter((y) => frames[1].includes(y) && frames[2].includes(y));
+    const look = vc({ dropouts: 1, scratches: 0.5, creases: 0.5, mold: 0.5, noise: 0.5 });
+    g.engine.frame = 9; const p1 = await T.run(look, "signal");
+    g.engine.frame = 10; const p2 = await T.run(look, "signal");
+    g.engine.frame = 9; const p3 = await T.run(look, "signal");
+    g.engine.frame = 0;
+    let same = 0, moved = 0;
+    for (let i = 0; i < p1.data.length; i++) { if (p1.data[i] !== p3.data[i]) same++; if (p1.data[i] !== p2.data[i]) moved++; }
+    return { a, b, same, moved: moved / p1.data.length };
+  }, [VC, ROWDIFF]);
+  // 6 scratches at most, 2 picture rows per line at 480 rows: never more than 12 rows over 3 frames
+  assert(r.a.length > 0 && r.a.length <= 12, `scratched rows over three frames: ${r.a}`);
+  assert(r.b.length >= 2, `no row scratched on all three frames: ${r.a}`);
+  assert(r.same === 0, `replaying frame 9 changed ${r.same} values`);
+  assert(r.moved > 0.05, `frames 9 and 10 differ in only ${(r.moved * 100).toFixed(1)}%`);
+  return `rows ${r.a.join(",")} over frames 3, 17, 31 (${r.b.length} on all three); replay identical`;
+});
+
+await check("VCR: the dropout compensator hides dropouts behind the line above", async () => {
+  const r = await page.evaluate(async ([VC, YIQ]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC), yiq = eval(YIQ); await g.setPattern("ramp");
+    g.engine.frame = 4;
+    const clean = await T.run(vc(), "signal");
+    const count = (img) => { let n = 0; for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (yiq(img, x, y)[0] - yiq(clean, x, y)[0] > 40) n++; return n; };
+    const off = count(await T.run(vc({ dropouts: 1, doc: "off" }), "signal"));
+    const on = count(await T.run(vc({ dropouts: 1, doc: "on" }), "signal"));
+    g.engine.frame = 0;
+    return { off, on };
+  }, [VC, YIQ]);
+  assert(r.off > 200, `only ${r.off} bright dropout pixels with the compensator off`);
+  assert(r.on * 4 < r.off, `compensator on still leaves ${r.on} (off ${r.off})`);
+  return `bright dropout pixels: off ${r.off}, on ${r.on} (sparks only)`;
+});
+
+await check("VCR: tracking error puts the noise bar at the bottom (+) or the top (−)", async () => {
+  const r = await page.evaluate(async ([VC, ROWDIFF]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC), rowdiff = eval(ROWDIFF); await g.setPattern("ramp");
+    g.engine.frame = 2;
+    const clean = await T.run(vc(), "signal");
+    const thirds = async (tracking) => { const d = rowdiff(await T.run(vc({ tracking }), "signal"), clean), n = d.length / 3;
+      const sum = (a, b) => d.slice(a, b).reduce((x, y) => x + y, 0) / n; return [sum(0, n), sum(n, 2 * n), sum(2 * n, 3 * n)]; };
+    const out = { zero: await thirds(0), plus: await thirds(0.5), minus: await thirds(-0.5) };
+    g.engine.frame = 0;
+    return out;
+  }, [VC, ROWDIFF]);
+  const f = (a) => a.map((v) => v.toFixed(1)).join("/");
+  assert(r.zero.every((v) => v === 0), `tracking 0 not clean: ${f(r.zero)}`);
+  assert(r.plus[2] > 10 && r.plus[0] < 1, `+0.5: ${f(r.plus)}`);
+  assert(r.minus[0] > 10 && r.minus[2] < 1, `−0.5: ${f(r.minus)}`);
+  return `top/middle/bottom noise: +0.5 ${f(r.plus)}, −0.5 ${f(r.minus)}`;
+});
+
+await check("VCR: head switching touches only the bottom lines; dubs lose detail and gain noise", async () => {
+  const r = await page.evaluate(async ([VC, ROWDIFF, YIQ]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC), rowdiff = eval(ROWDIFF), yiq = eval(YIQ); await g.setPattern("multiburst");
+    g.engine.frame = 6;
+    const d = rowdiff(await T.run(vc({ headSwitch: 1 }), "signal"), await T.run(vc(), "signal"));
+    let first = d.findIndex((v) => v > 0);
+    const P = await import("/app/patterns.js");
+    const k2 = P.MULTIBURST_MHZ.indexOf(2), groups = P.MULTIBURST_MHZ.length;
+    const amp = (img) => { const gw = img.width / (groups + 1), y = img.height >> 1; let lo = 255, hi = 0;
+      for (let x = Math.round((k2 + 1.25) * gw); x < Math.round((k2 + 1.75) * gw); x++) { const Y = yiq(img, x, y)[0]; lo = Math.min(lo, Y); hi = Math.max(hi, Y); } return (hi - lo) / 2; };
+    const dub = [], sigma = [];
+    for (const gen of [1, 2, 3]) {
+      dub.push(amp(await T.run(vc({ generations: gen }), "signal")));
+      const clean = await T.run(vc({ generations: gen }), "signal"), noisy = await T.run(vc({ generations: gen, noise: 0.5 }), "signal");
+      const d = rowdiff(noisy, clean); sigma.push(d.reduce((a, b) => a + b, 0) / d.length);
+    }
+    g.engine.frame = 0;
+    return { first, h: d.length, dub, sigma };
+  }, [VC, ROWDIFF, YIQ]);
+  const firstWant = Math.floor((255.5 - 21) * r.h / 240);
+  assert(r.first >= firstWant - 1, `head switch reaches row ${r.first} of ${r.h}`);
+  assert(r.dub[1] < r.dub[0] && r.dub[2] < r.dub[1], `2 MHz by generation ${r.dub.map((v) => v.toFixed(1))}`);
+  assert(r.sigma[2] > r.sigma[0] * 1.3, `noise by generation ${r.sigma.map((v) => v.toFixed(2))}`);
+  return `head switch from row ${r.first}/${r.h}; 2 MHz ${r.dub.map((v) => v.toFixed(1)).join(" → ")}; noise ${r.sigma.map((v) => v.toFixed(1)).join(" → ")}`;
+});
+
+await check("a still runs like a tape when the look moves, and stays put when it does not", async () => {
+  const r = await page.evaluate(async ([VC]) => {
+    const T = window.__t, g = window.__gl, vc = eval(VC); await g.setPattern("card");
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    g.setLook(T.healthy()); g.engine.frame = 0; g.freeze(false);
+    await wait(400); const still = g.engine.frame;
+    g.setLook(vc({ noise: 0.3 })); await wait(400); const f0 = g.engine.frame; await wait(400); const f1 = g.engine.frame;
+    g.freeze(true); g.engine.frame = 0;
+    return { still, step: f1 - f0 };
+  }, [VC]);
+  assert(r.still === 0, `healthy look advanced to frame ${r.still}`);
+  assert(r.step >= 8 && r.step <= 16, `${r.step} frames in 0.4 s, want about 12`);
+  return `${r.step} frames in 0.4 s`;
 });
 
 await check("compare split renders", async () => {

@@ -20,6 +20,8 @@
 import { cropRect, fitRect, downscaleSize, crtScale } from "./geometry.js";
 import { isHealthy } from "./look.js";
 import { ntscPipelines, encodeNtsc } from "./ntsc.js";
+import { vcrPipelines, encodeVcr, vcrIdle } from "./vcr.js";
+import { stageById } from "./schema.js";
 
 const GAMMA = /* wgsl */ `
 fn dec(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
@@ -314,6 +316,7 @@ export class Engine {
       blur: compute(BLUR_WGSL), crt: compute(CRT_WGSL), pack: compute(PACK_WGSL),
     };
     this.ntscPipes = ntscPipelines(device);
+    this.vcrPipes = vcrPipelines(device);
     this.buffers = {};
     const pm = device.createShaderModule({ code: PRESENT_WGSL });
     this.presentPipe = device.createRenderPipeline({
@@ -324,7 +327,7 @@ export class Engine {
     });
 
     const ub = (size) => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.ubuf = { crop: ub(32), ntsc: ub(64), down: ub(32), blurX: ub(32), blurY: ub(32), crt: ub(64), present: ub(48) };
+    this.ubuf = { crop: ub(32), ntsc: ub(64), down: ub(32), blurX: ub(32), blurY: ub(32), crt: ub(64), present: ub(48), vcr: [ub(96), ub(96), ub(96)] };
     this.dummy = this._tex(1, 1);
 
     this.source = null;
@@ -445,6 +448,9 @@ export class Engine {
         tex = out;
       }
     }
+    // VCR: skipped when idle (a lossless recorder and a perfect tape).
+    if (L.vcr.on && !vcrIdle(L.vcr, stageById.vcr.params)) tex = encodeVcr(this, cp, tex, L.vcr, this.frame);
+
     this.signal = tex;
     this.signalSize = { w: tex.width, h: tex.height };
 

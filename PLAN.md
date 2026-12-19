@@ -156,7 +156,7 @@ Each phase ends with something usable, tested, and shown on the page.
 | 0 ✅ | Skeleton: WebGPU setup, load image/video/webcam, pass-through chain, compare split, param schema → sidebar, preset JSON, test patterns, Playwright harness | A dropped video plays through an empty chain at full speed, tests green |
 | 1 ✅ | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
 | 2 ✅ | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
-| 3 | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
+| 3 ✅ | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
 | 4 | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
 | 5 | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
 | 6 | **Timeline + export**: keyframes, MP4 with audio, GIF, PNG, Viewport | Export frame = preview frame, byte for byte |
@@ -228,6 +228,38 @@ the preview, scaling and export-size questions early.
   (0.5 … 4.2 MHz), rainbow strength 76 at 3.58 MHz vs 0 ideal; frame-to-frame
   luma change at the yellow|cyan edge notch 16.9, comb 2.0, flat 0; 0.5 µs
   delay = 6.09 px (want 6.08); hue 33° → 31.6°.
+
+### Phase 3 notes (done 2026-12-19)
+
+- `docs/app/vcr.js`, after the downscale, on the same 754-sample grid as the
+  NTSC stage. 240p model: every picture row is a line of a field (240 visible
+  from line 21 of 262.5), every frame a field, heads A and B in turn.
+- **Record**: luma through a 3-lobe Lanczos low-pass (SP 3.0, LP 2.7, EP
+  2.4 MHz; FM luma rolls off steeply, a Gaussian let 0.5 through at 4.2 MHz),
+  streaky FM noise; chroma at 0.5 MHz (colour-under) with blotchy noise and a
+  hue wobble per line. **Playback**: sharpness, 1H chroma comb (colour smears
+  down a line), chroma 0.12 µs late.
+- **The tape is a surface** in µm: along the track A = s · 97 mm + track ·
+  pitch · cot 5.96°, across C = track · pitch (58 / 29 / 19.3 µm). Heads read
+  5.8 µm per µs. Specks are *dropouts* (short, the compensator fills them from
+  the line above and leaves a spark); scratches, creases and mold are *damage*
+  (contact lost over many lines: noise the compensator cannot hide). A crease
+  climbs 1.5 lines per field at SP, a third of that at EP; scratches stay at
+  their height; rewinding replays every flaw exactly.
+- **Deck**: head A twice as dirty as B; clogs per head in 12-field windows;
+  tracking error grows along the field, so the noise bar sits at the bottom
+  (+) or the top (−); transport wobble shifts lines and drifts the tracking;
+  tension skew bends the top; head switching shifts and dirties the bottom 6
+  lines. Generations 1–3, each on another tape (its own flaws).
+- **Stills run like a tape**: while the NTSC or VCR stage is not healthy, a
+  still's frame counter advances 30 per second (`__gl.freeze()` stops it for
+  tests). The VCR stays off in the default look; turn it on in the sidebar.
+- Measured: SP 1.00 1.00 0.96 0.58 0.27 0.06 and EP 1.00 1.00 0.84 0.22 0.02
+  0.01 on the multiburst (0.5 … 4.2 MHz); colour edge 9 px vs luma 2 px;
+  crease −18 rows in 6 frames at SP, −6 at EP (want −18.0, −6.0); dropout
+  pixels 3045 with the compensator off, 108 (sparks) on; head switch from row
+  469 of 480; 2 MHz 105.5 → 101.5 → 98.0 and noise 3.2 → 4.4 → 5.3 over three
+  generations; 30 renders/s with three generations.
 
 ## Licensing and credits
 
