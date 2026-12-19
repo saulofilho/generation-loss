@@ -58,3 +58,12 @@ test("CRT scale: export, fit and integer", () => {
   const big = crtScale(1920, 1080, 4);
   assert.ok(big.w <= MAX_CRT_EDGE && big.k === 2, JSON.stringify(big));
 });
+
+import { ntscSamples, ACTIVE_SAMPLES } from "../../docs/app/ntsc.js";
+test("NTSC samples per line: 754 at 4:3 and wider, fewer for narrower pictures", () => {
+  assert.equal(ACTIVE_SAMPLES, 754);
+  assert.equal(ntscSamples(640, 480), 754);
+  assert.equal(ntscSamples(1920, 1080), 754);
+  assert.equal(ntscSamples(480, 480), Math.round(754 * 0.75));
+  assert.ok(ntscSamples(1, 1000) >= 16);
+});

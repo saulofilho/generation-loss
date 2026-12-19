@@ -5,8 +5,11 @@ digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 1 (the tube).** The app opens images, videos, the webcam and
-seven test patterns, crops them, downscales them to a retro resolution
+**Status: Phase 2 (the signal).** The app opens images, videos, the webcam and
+seven test patterns, crops them, sends them down a simulated NTSC composite
+wire (brightness and colour sharing one signal on a 3.58 MHz subcarrier:
+colour bleed, rainbows on fine stripes, crawling dots on colour edges,
+ringing, noise, hue error; notch or comb decoder), downscales them to a retro resolution
 (smooth or chunky) and shows them on a simulated CRT: a beam that widens with
 brightness, scanline gaps, aperture grille, slot or shadow mask, glow,
 convergence error, curvature, vignette and phosphor persistence. **Integer**

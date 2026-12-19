@@ -155,7 +155,7 @@ Each phase ends with something usable, tested, and shown on the page.
 |---|---|---|
 | 0 ✅ | Skeleton: WebGPU setup, load image/video/webcam, pass-through chain, compare split, param schema → sidebar, preset JSON, test patterns, Playwright harness | A dropped video plays through an empty chain at full speed, tests green |
 | 1 ✅ | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
-| 2 | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
+| 2 ✅ | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
 | 3 | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
 | 4 | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
 | 5 | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
@@ -201,6 +201,33 @@ the preview, scaling and export-size questions early.
   (2-8×, default 4). Output capped at 4096 px.
 - Scopes (theme A) read the signal going into the tube, not the tube.
 - New test pattern: **Sprite**, our own pixel cassette on a dark ground.
+
+### Phase 2 notes (done 2026-12-19)
+
+- **Real sample grid**: 4 × fsc = 14.318 MHz, 754 samples per active line
+  whatever the picture's width (narrower than 4:3 uses fewer, as a pillarbox
+  would). All filters are set in MHz, so artifacts keep their real size.
+  Lines are the picture's own rows. Lives in `docs/app/ntsc.js`, 5 compute
+  passes: resample → transmit → separate → demodulate → output.
+- **Transmit**: Y low-pass (Gaussian at the −3 dB point; **Ringing** blends in
+  a Lanczos-windowed sinc that overshoots), I at the chroma bandwidth and Q at
+  0.4/1.3 of it, QAM on the subcarrier (a quarter turn per sample, half a turn
+  per line and per frame), noise.
+- **Decoders**: *ideal* (no crosstalk), *notch* (9-tap band-pass
+  ((1 − cos 4πf/FS)/2)²: exactly 0 at DC, 1 at fsc) and *1H comb* (half the
+  difference with the line above, minus its own 0.6 MHz low-pass so vertical
+  luma change goes back to luma). A first Gaussian band-pass leaked 15% of
+  flat luma into chroma; a 1 MHz give-back still let dots through on vertical
+  edges. Both measured, both replaced.
+- **TV side**: synchronous demodulation, peaking (TV sharpness), chroma
+  delay, hue error, saturation.
+- Healthy (ideal decoder, 6 MHz luma, 2 MHz chroma, no ringing, noise, delay
+  or hue) skips the stage: the picture is untouched.
+- Measured: bars within 0/255 through a clean broadcast link; multiburst luma
+  ideal 1.00 0.98 0.93 0.84 0.77 0.74 vs notch 0.99 0.95 0.61 0.12 0.06 0.20
+  (0.5 … 4.2 MHz), rainbow strength 76 at 3.58 MHz vs 0 ideal; frame-to-frame
+  luma change at the yellow|cyan edge notch 16.9, comb 2.0, flat 0; 0.5 µs
+  delay = 6.09 px (want 6.08); hue 33° → 31.6°.
 
 ## Licensing and credits
 

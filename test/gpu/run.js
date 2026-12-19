@@ -90,7 +90,7 @@ for (const t of ["a", "b", "c"]) {
       stages: document.querySelectorAll(".stage").length, ready: document.querySelectorAll('.stage[data-ready="true"]').length }));
     assert(!info.err, info.err);
     assert(info.theme === t, `theme is ${info.theme}`);
-    assert(info.stages === 7 && info.ready === 3, `${info.stages} stages, ${info.ready} ready`);
+    assert(info.stages === 7 && info.ready === 4, `${info.stages} stages, ${info.ready} ready`);
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(ROOT, `test-results/theme-${t}.png`) });
     assert(errors.length === 0, errors.join(" | "));
@@ -283,6 +283,133 @@ await check("integer scale draws whole screen pixels per source pixel", async ()
   assert(r.scale === 1, `presented at ${r.scale}`);
   assert(r.fit.w >= r.scr.w, JSON.stringify(r));
   return `${r.sig.w}×${r.sig.h} → ${r.scr.w}×${r.scr.h} (integer), ${r.fit.w}×${r.fit.h} (fit)`;
+});
+
+// ---- NTSC (Phase 2) ----
+// A clean broadcast link: notch decoder, broadcast bandwidths, nothing else.
+const NT = `(p = {}) => window.__t.healthy({ ntsc: Object.assign({ decoder: "notch", lumaBw: 4.2, chromaBw: 1.3, ringing: 0,
+  sharpen: 0, noise: 0, chromaDelay: 0, hue: 0, saturation: 1 }, p) })`;
+const YIQ = `(img, x, y) => { const i = (y * img.width + x) * 4, r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
+  return [0.299 * r + 0.587 * g + 0.114 * b, 0.5959 * r - 0.2746 * g - 0.3213 * b, 0.2115 * r - 0.5227 * g + 0.3112 * b]; }`;
+
+await check("NTSC: colour bars survive a clean broadcast link", async () => {
+  const r = await page.evaluate(async ([NT]) => {
+    const T = window.__t, g = window.__gl, nt = eval(NT); await g.setPattern("bars");
+    const src = await g.engine.readPixels("source"), out = await T.run(nt(), "signal");
+    let m = 0;
+    for (let b = 0; b < 7; b++) {
+      const x = Math.round((b + 0.5) * 640 / 7), y = 100, i = (y * 640 + x) * 4;
+      for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(out.data[i + c] - src.data[i + c]));
+    }
+    return { m, n: g.engine.ntscSamples };
+  }, [NT]);
+  assert(r.n === 754, `${r.n} samples per line`);
+  assert(r.m <= 8, `bar centres off by ${r.m}`);
+  return `754 samples/line, bar centres within ${r.m}/255`;
+});
+
+await check("NTSC: luma bandwidth and the notch measured on the multiburst", async () => {
+  const r = await page.evaluate(async ([NT, YIQ]) => {
+    const T = window.__t, g = window.__gl, nt = eval(NT), yiq = eval(YIQ); await g.setPattern("multiburst");
+    const P = await import("/app/patterns.js");
+    const amp = (img) => {
+      const groups = P.MULTIBURST_CYCLES.length, gw = img.width / (groups + 1), y = img.height >> 1, out = [];
+      for (let k = 0; k < groups; k++) {
+        let lo = 255, hi = 0, cs = 0, cn = 0;
+        for (let x = Math.round((k + 1.25) * gw); x < Math.round((k + 1.75) * gw); x++) {
+          const [Y, I, Q] = yiq(img, x, y); lo = Math.min(lo, Y); hi = Math.max(hi, Y); cs += Math.hypot(I, Q); cn++;
+        }
+        out.push({ a: (hi - lo) / 2, c: cs / cn });
+      }
+      return out;
+    };
+    const src = amp(await g.engine.readPixels("source"));
+    const ideal = amp(await T.run(nt({ decoder: "ideal" }), "signal"));
+    const notch = amp(await T.run(nt(), "signal"));
+    return { mhz: P.MULTIBURST_MHZ, ideal: ideal.map((v, i) => v.a / src[i].a), notch: notch.map((v, i) => v.a / src[i].a),
+      cIdeal: ideal.map((v) => v.c), cNotch: notch.map((v) => v.c) };
+  }, [NT, YIQ]);
+  const f = (a) => a.map((v) => v.toFixed(2)).join(" ");
+  const k358 = r.mhz.indexOf(3.58), last = r.mhz.length - 1;
+  assert(r.ideal[0] >= 0.9, `0.5 MHz at ${r.ideal[0].toFixed(2)}`);
+  assert(r.ideal[last] > 0.3 && r.ideal[last] < 0.85, `4.2 MHz at ${r.ideal[last].toFixed(2)} (−3 dB filter, plus resampling)`);
+  for (let i = 1; i < r.ideal.length; i++) assert(r.ideal[i] <= r.ideal[i - 1] + 0.03, `ideal response not falling: ${f(r.ideal)}`);
+  assert(r.notch[k358] < 0.35 && r.notch[k358] < r.ideal[k358] - 0.3, `notch at 3.58 MHz ${r.notch[k358].toFixed(2)} vs ideal ${r.ideal[k358].toFixed(2)}`);
+  assert(r.cIdeal[k358] < 2, `ideal decoder made colour from grey stripes: ${r.cIdeal[k358].toFixed(1)}`);
+  assert(r.cNotch[k358] > 10, `notch decoder should show rainbows at 3.58 MHz: ${r.cNotch[k358].toFixed(1)}`);
+  return `ideal ${f(r.ideal)} · notch ${f(r.notch)} · rainbow at 3.58 MHz ${r.cNotch[k358].toFixed(0)} vs ${r.cIdeal[k358].toFixed(1)}`;
+});
+
+await check("NTSC: dots crawl on colour edges with a notch, and a comb cancels them on vertical edges", async () => {
+  const r = await page.evaluate(async ([NT, YIQ]) => {
+    const T = window.__t, g = window.__gl, nt = eval(NT), yiq = eval(YIQ); await g.setPattern("bars");
+    const diff = async (look) => {
+      g.engine.frame = 0; const a = await T.run(look, "signal");
+      g.engine.frame = 1; const b = await T.run(look, "signal");
+      g.engine.frame = 0;
+      const win = (x0, x1) => { let s = 0, n = 0; for (let y = 90; y < 110; y++) for (let x = x0; x < x1; x++) { s += Math.abs(yiq(a, x, y)[0] - yiq(b, x, y)[0]); n++; } return s / n; };
+      const e = Math.round(2 * 640 / 7);
+      return { edge: win(e - 4, e + 4), flat: win(e + 20, e + 40) };
+    };
+    return { notch: await diff(nt()), comb: await diff(nt({ decoder: "comb" })) };
+  }, [NT, YIQ]);
+  assert(r.notch.edge > 3, `notch: edge changes only ${r.notch.edge.toFixed(2)} between frames`);
+  assert(r.notch.flat < r.notch.edge / 3, `notch: flat area crawls too (${r.notch.flat.toFixed(2)})`);
+  assert(r.comb.edge < r.notch.edge / 3, `comb edge ${r.comb.edge.toFixed(2)} vs notch ${r.notch.edge.toFixed(2)}`);
+  return `frame-to-frame luma change at the yellow|cyan edge: notch ${r.notch.edge.toFixed(1)}, comb ${r.comb.edge.toFixed(1)}; flat ${r.notch.flat.toFixed(1)}`;
+});
+
+await check("NTSC: chroma delay, hue error and saturation do what they say", async () => {
+  const r = await page.evaluate(async ([NT, YIQ]) => {
+    const T = window.__t, g = window.__gl, nt = eval(NT), yiq = eval(YIQ); await g.setPattern("bars");
+    const edgeAt = (img) => {
+      // where I crosses halfway between the green and magenta bars
+      const e = Math.round(4 * 640 / 7), y = 100, a = yiq(img, e - 30, y)[1], b = yiq(img, e + 30, y)[1], mid = (a + b) / 2;
+      for (let x = e - 30; x < e + 30; x++) {
+        const v0 = yiq(img, x, y)[1] - mid, v1 = yiq(img, x + 1, y)[1] - mid;
+        if (v0 <= 0 && v1 > 0 || v0 >= 0 && v1 < 0) return x + v0 / (v0 - v1);
+      }
+      return NaN;
+    };
+    const hueOf = (img) => { const [, I, Q] = yiq(img, Math.round(5.5 * 640 / 7), 100); return Math.atan2(Q, I) * 180 / Math.PI; };
+    const satOf = (img) => { const [, I, Q] = yiq(img, Math.round(5.5 * 640 / 7), 100); return Math.hypot(I, Q); };
+    const base = await T.run(nt(), "signal");
+    const late = await T.run(nt({ chromaDelay: 0.5 }), "signal");
+    const turned = await T.run(nt({ hue: 33 }), "signal");
+    const grey = await T.run(nt({ saturation: 0 }), "signal");
+    return { shift: edgeAt(late) - edgeAt(base), dh: hueOf(turned) - hueOf(base), s0: satOf(grey), s1: satOf(base) };
+  }, [NT, YIQ]);
+  const want = 0.5 * 640 / 52.6;
+  assert(Math.abs(r.shift - want) < 1.5, `0.5 µs delay moved colour ${r.shift.toFixed(2)} px, want ${want.toFixed(2)}`);
+  let dh = ((r.dh + 540) % 360) - 180;
+  assert(Math.abs(dh - 33) < 4, `hue turned ${dh.toFixed(1)}°, want 33°`);
+  assert(r.s0 < 2 && r.s1 > 40, `saturation 0 leaves ${r.s0.toFixed(1)} (from ${r.s1.toFixed(1)})`);
+  return `delay ${r.shift.toFixed(2)} px (want ${want.toFixed(2)}), hue ${dh.toFixed(1)}°`;
+});
+
+await check("NTSC: noise grows with the knob and changes every frame", async () => {
+  const r = await page.evaluate(async ([NT, YIQ]) => {
+    const T = window.__t, g = window.__gl, nt = eval(NT), yiq = eval(YIQ); await g.setPattern("bars");
+    const std = (img) => { let s = 0, s2 = 0, n = 0; for (let y = 80; y < 120; y++) for (let x = 25; x < 65; x++) { const v = yiq(img, x, y)[0]; s += v; s2 += v * v; n++; } return Math.sqrt(s2 / n - (s / n) ** 2); };
+    const clean = await T.run(nt(), "signal"), noisy = await T.run(nt({ noise: 1 }), "signal");
+    g.engine.frame = 1; const next = await T.run(nt({ noise: 1 }), "signal"); g.engine.frame = 0;
+    let differ = 0; for (let i = 0; i < noisy.data.length; i++) if (noisy.data[i] !== next.data[i]) differ++;
+    return { clean: std(clean), noisy: std(noisy), differ: differ / noisy.data.length };
+  }, [NT, YIQ]);
+  assert(r.clean < 0.6, `clean std ${r.clean.toFixed(2)}`);
+  assert(r.noisy > 4, `noise 1 std only ${r.noisy.toFixed(2)}`);
+  assert(r.differ > 0.3, `only ${(r.differ * 100).toFixed(0)}% of values change between frames`);
+  return `σ ${r.clean.toFixed(2)} → ${r.noisy.toFixed(2)}`;
+});
+
+await check("NTSC: a portrait picture uses fewer samples per line (pillarbox)", async () => {
+  const n = await page.evaluate(async ([NT]) => {
+    const T = window.__t, g = window.__gl, nt = eval(NT); await g.setPattern("card");
+    const look = nt(); look.crop.aspect = "9:16";
+    await T.run(look, "signal"); return g.engine.ntscSamples;
+  }, [NT]);
+  assert(n === Math.round(754 * (9 / 16) / (4 / 3)), `${n} samples`);
+  return `${n} samples per line`;
 });
 
 await check("compare split renders", async () => {

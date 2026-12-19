@@ -108,7 +108,7 @@ test("share links round-trip, stay short and survive garbage", () => {
   const s = encodeShare(l);
   assert.match(s, /^[A-Za-z0-9_-]+$/);
   assert.ok(s.length < 80, s);
-  assert.ok(encodeShare(healthyLook()).length < 400);
+  assert.ok(encodeShare(healthyLook()).length < 600);
   assert.ok(looksEqual(decodeShare(s), l));
   assert.equal(decodeShare("!!!not base64"), null);
   assert.deepEqual(decodeShare(""), defaultLook());

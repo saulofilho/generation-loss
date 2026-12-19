@@ -37,9 +37,31 @@ export const STAGES = [
     params: [],
   },
   {
-    id: "ntsc", label: "NTSC signal", short: "NTSC ENC", phase: 2, ready: false, defaultOn: true,
-    help: "The composite signal: chroma bleed, dot crawl, ringing, noise.",
-    params: [],
+    id: "ntsc", label: "NTSC signal", short: "NTSC ENC", phase: 2, ready: true, defaultOn: true,
+    help: "The composite signal: brightness and colour share one wire, on a 3.58 MHz subcarrier.",
+    // Simulated on the real sample grid: 4 × 3.579545 MHz, 754 samples per
+    // active line, whatever the picture's width. Healthy = an ideal link
+    // (a component cable): the stage is skipped and the picture untouched.
+    params: [
+      { id: "decoder", label: "Decoder", type: "choice", default: "notch", healthy: "ideal", options: ["ideal", "notch", "comb"],
+        help: "How the TV splits brightness from colour. Ideal: no crosstalk. Notch: a cheap set, rainbows on fine stripes and crawling dots on colour edges. Comb: a better set, dots only where colour changes from line to line." },
+      { id: "lumaBw", label: "Luma bandwidth", type: "range", min: 1.5, max: 6, step: 0.05, default: 4.2, healthy: 6, unit: "MHz",
+        help: "Fine detail the signal carries: 4.2 MHz is broadcast, about 330 lines across the picture; 6 means no limit." },
+      { id: "chromaBw", label: "Chroma bandwidth", type: "range", min: 0.2, max: 2, step: 0.05, default: 1.3, healthy: 2, unit: "MHz",
+        help: "The colour's own detail on the I axis (Q gets 0.4/1.3 of it). 1.3 MHz is broadcast; lower smears colour sideways." },
+      { id: "ringing", label: "Ringing", type: "range", min: 0, max: 1, step: 0.01, default: 0.4, healthy: 0,
+        help: "Sharp filters overshoot: pale and dark echoes beside hard edges." },
+      { id: "sharpen", label: "TV sharpness", type: "range", min: 0, max: 1, step: 0.01, default: 0.25, healthy: 0,
+        help: "The set's peaking circuit: crisper detail, white halos round dark shapes." },
+      { id: "noise", label: "Noise", type: "range", min: 0, max: 1, step: 0.01, default: 0.08, healthy: 0,
+        help: "Noise on the wire: grain in the brightness, coarse blotches in the colour." },
+      { id: "chromaDelay", label: "Chroma delay", type: "range", min: -0.5, max: 0.5, step: 0.01, default: 0.08, healthy: 0, unit: "µs",
+        help: "Colour arrives late and slips right of the shape it belongs to." },
+      { id: "hue", label: "Hue error", type: "range", min: -45, max: 45, step: 1, default: 0, healthy: 0, unit: "°",
+        help: "The decoder's subcarrier phase is off: every colour turns round the colour wheel." },
+      { id: "saturation", label: "Saturation", type: "range", min: 0, max: 2, step: 0.01, default: 1, healthy: 1,
+        help: "The colour knob: 0 is black and white." },
+    ],
   },
   {
     id: "downscale", label: "Downscale", short: "DOWNSCALE", phase: 1, ready: true, defaultOn: true,

@@ -18,6 +18,8 @@
 // same look, source and frame give the same pixels.
 
 import { cropRect, fitRect, downscaleSize, crtScale } from "./geometry.js";
+import { isHealthy } from "./look.js";
+import { ntscPipelines, encodeNtsc } from "./ntsc.js";
 
 const GAMMA = /* wgsl */ `
 fn dec(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
@@ -311,6 +313,8 @@ export class Engine {
       crop: compute(CROP_WGSL), copy: compute(COPY_WGSL), down: compute(DOWNSCALE_WGSL),
       blur: compute(BLUR_WGSL), crt: compute(CRT_WGSL), pack: compute(PACK_WGSL),
     };
+    this.ntscPipes = ntscPipelines(device);
+    this.buffers = {};
     const pm = device.createShaderModule({ code: PRESENT_WGSL });
     this.presentPipe = device.createRenderPipeline({
       layout: "auto",
@@ -320,7 +324,7 @@ export class Engine {
     });
 
     const ub = (size) => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.ubuf = { crop: ub(32), down: ub(32), blurX: ub(32), blurY: ub(32), crt: ub(64), present: ub(48) };
+    this.ubuf = { crop: ub(32), ntsc: ub(64), down: ub(32), blurX: ub(32), blurY: ub(32), crt: ub(64), present: ub(48) };
     this.dummy = this._tex(1, 1);
 
     this.source = null;
@@ -376,6 +380,13 @@ export class Engine {
     return (this.pool[key] = this._tex(w, h));
   }
 
+  _pooledBuffer(key, bytes) {
+    const b = this.buffers[key];
+    if (b && b.size === bytes) return b;
+    b?.destroy();
+    return (this.buffers[key] = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE }));
+  }
+
   _ensureSrcTex(w, h) {
     if (this.srcTex && this.srcTex.width === w && this.srcTex.height === h) return;
     this.srcTex?.destroy();
@@ -413,6 +424,14 @@ export class Engine {
     for (let i = 0; i < this.debugIdentityPasses; i++) {
       const out = this._pooled(`id${i % 2}`, tex.width, tex.height);
       this._dispatch(cp, this.pipes.copy, [tex.createView(), out.createView()], out.width, out.height);
+      tex = out;
+    }
+
+    // NTSC: skipped when healthy (an ideal link leaves the picture untouched).
+    this.ntscSamples = 0;
+    if (L.ntsc.on && !isHealthy(L, "ntsc")) {
+      const out = this._pooled("ntsc", tex.width, tex.height);
+      this.ntscSamples = encodeNtsc(this, cp, tex, out, L.ntsc, this.frame);
       tex = out;
     }
 
