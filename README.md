@@ -5,9 +5,15 @@ digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 4 (the set).** The app opens images, videos, the webcam and
+**Status: Phase 5 (the camera).** The app opens images, videos, the webcam and
 seven test patterns, crops them, and runs them through simulated gear:
 
+- **Digital camera and codec**: Bayer or 90s camcorder sensor, low-light
+  grain, CCD smear; camera moves so stills have motion; DCT blocks with
+  keyframes and motion-predicted frames, chroma subsampling, a bitrate cap,
+  packet loss (green blocks, damage that rides the motion), datamosh,
+  Video 1's two-colour blocks, recompressions. Formats: Webcam 2005, Video
+  call, MiniDV, Early web, CD-ROM.
 - **NTSC composite**: brightness and colour share one signal on a 3.58 MHz
   subcarrier: colour bleed, rainbows on fine stripes, crawling dots on colour
   edges, ringing, noise, hue error; notch or comb decoder.

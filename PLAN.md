@@ -158,9 +158,9 @@ Each phase ends with something usable, tested, and shown on the page.
 | 2 ✅ | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
 | 3 ✅ | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
 | 4 ✅ | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
-| 5 | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
+| 5 ✅ | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
 | 6 | **Timeline + export**: keyframes, MP4 with audio, GIF, PNG, Viewport | Export frame = preview frame, byte for byte |
-| 7 | **Site + looks**: landing page, 20+ bundled looks, share links, README | Published on GitHub Pages |
+| 7 | **Site + looks**: landing page, 20+ bundled looks, share links, README; version the module URLs (an import map) so a deploy never mixes old and new modules from the browser cache | Published on GitHub Pages |
 | 8 | *(optional)* **CLI + MCP**: the engine in Node/Deno with Dawn (`webgpu` package), `render`, `describe`, `looks`, and an MCP server so Claude can build looks | `claude mcp add` works and renders a clip |
 
 Phase 1 comes first because the CRT is the most visible payoff and it forces
@@ -291,6 +291,50 @@ the preview, scaling and export-size questions early.
   36.5); interference every 7 px (want 7.2); blanking bar 45 rows (want 45.0),
   −28 rows per frame (want −28.0); H hold 0.1 shifts every row 5 px (want 5);
   brightness/contrast fit 0.800 · in + 25.4 (want 0.8, 25.5).
+
+### Phase 5 notes (done 2026-12-21)
+
+- `docs/app/digital.js`, right after the crop. A `DigitalStage` object keeps
+  the codec's state between renders.
+- **Sensor** at the capture width (smooth downscale first): camera move
+  (pan, zoom, swirl, shake; affine plus swirl, computed per frame on the
+  CPU), ideal / Bayer RGGB with bilinear demosaic / 90s camcorder (colour
+  from two lines and three pixels, half a pixel late), low-light grain added
+  at the photosites, CCD smear down columns with clipped highlights (luma
+  over 0.95; a first version counted anything over 0.9 and streaked the
+  whole test card).
+- **DCT codec**: 16 × 16 macroblocks, integer vectors by a coarse-to-fine
+  search (every second vector, then the 8 around the best; SAD on every
+  second pixel plus a vector cost); 8 × 8 DCT of Y, Cb, Cr at 4:4:4 / 4:2:2 /
+  4:2:0 / 4:1:1, JPEG Annex K tables scaled by quality; bits estimated per
+  coefficient and per coded block; a rate controller on the GPU (scale ×
+  √(bits / target) per frame, clamped) under a bitrate cap.
+- **Two references**: the encoder's and the decoder's. Lost packets (runs of
+  8 macroblocks) decode green on a keyframe (zeroed YCbCr) and stale after;
+  the encoder never knows, so the damage rides the vectors until the next
+  keyframe. Datamosh drops every keyframe after the first: the encoder
+  moves on, the decoder keeps the old pixels.
+- **Video 1**: 4 × 4 blocks, one or two RGB555 colours split at the mean
+  brightness; blocks close to the encoder's last picture are skipped.
+- **Recompressions**: extra keyframe encodes, the grid shifted 3 px each.
+- **Time**: the next frame predicts from the last; the same frame again is
+  the cached result; anything else restarts the chain on a keyframe (as a
+  player does after a seek). A still replays up to 4 skipped frames, so the
+  chain does not depend on the preview's speed.
+- **Formats** (`formats` on the stage in the schema, a menu at the top of
+  the stage): Webcam 2005, Video call, MiniDV, Early web, CD-ROM. The menu
+  shows "Custom" once a knob moves off a format.
+- Measured: PSNR 26.0 → 31.3 → 33.9 → 37.5 dB for quality 10 → 90; colour
+  error at a vertical edge 0.3 (4:4:4) to 38.8 (4:1:1); 81% of 453 textured
+  macroblocks carry the pan's (−2, 0); loss: 23% green on the keyframe,
+  damage growing 15% → 28% until the next keyframe; datamosh 6.9–7.1 dB
+  against the new scene where the keyframe gives 29.5–31.2 dB; 103% of a
+  200 kbit/s budget spent at 320 × 240, quantizer × 2.48 panning vs × 0.31
+  still; Bayer false colour 39.9 vs 0.0; smear lifts the most-clipped column
+  by 93 where a clean column moves 3; Video 1 ≤ 2 colours a block, all
+  15-bit; 32.5 → 26.7 dB over 1 → 8 encodes; chains replay exactly.
+  Per frame on this Mac: Video call 8.0 ms, Webcam 2.7, Early web 2.3,
+  MiniDV 1.9, CD-ROM 0.7.
 
 ## Licensing and credits
 

@@ -38,6 +38,14 @@ export function buildStages(root, onChange) {
         el("span", { class: "name" }, s.label)),
       s.ready ? null : el("span", { class: "badge", title: `This stage is built in Phase ${s.phase}` }, `Phase ${s.phase}`));
     const params = el("div", { class: "params" });
+    if (s.formats) {
+      // a menu of era presets; it shows "Custom" once a knob moves off one
+      const row = el("div", { class: "param format", dataset: { param: "__format" }, title: "Sets every control of this stage to a format of its era." });
+      row.append(el("span", { class: "ref" }, "—"), el("label", { for: `p-${s.id}-format` }, "Format"),
+        el("select", { id: `p-${s.id}-format`, onchange: (e) => onChange(s.id, "__format", e.target.value) },
+          el("option", { value: "" }, "Custom"), s.formats.map((f) => el("option", { value: f.name }, f.name))));
+      params.append(row);
+    }
     s.params.forEach((p, pi) => {
       const id = `p-${s.id}-${p.id}`;
       const row = el("div", { class: "param", dataset: { param: p.id }, title: p.help });
@@ -71,6 +79,10 @@ export function syncStages(root, look) {
     const sec = root.querySelector(`[data-stage="${s.id}"]`);
     sec.dataset.on = String(look[s.id].on && s.ready);
     sec.querySelector("header input").checked = look[s.id].on;
+    if (s.formats) {
+      const f = s.formats.find((f) => Object.entries(f.values).every(([k, v]) => look[s.id][k] === v));
+      sec.querySelector('[data-param="__format"] select').value = f ? f.name : "";
+    }
     for (const p of s.params) {
       const row = sec.querySelector(`[data-param="${p.id}"]`), v = look[s.id][p.id];
       row.dataset.healthy = String(v === p.healthy);

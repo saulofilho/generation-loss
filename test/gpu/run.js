@@ -91,7 +91,7 @@ for (const t of ["a", "b", "c"]) {
       stages: document.querySelectorAll(".stage").length, ready: document.querySelectorAll('.stage[data-ready="true"]').length }));
     assert(!info.err, info.err);
     assert(info.theme === t, `theme is ${info.theme}`);
-    assert(info.stages === 7 && info.ready === 6, `${info.stages} stages, ${info.ready} ready`);
+    assert(info.stages === 7 && info.ready === 7, `${info.stages} stages, ${info.ready} ready`);
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(ROOT, `test-results/theme-${t}.png`) });
     assert(errors.length === 0, errors.join(" | "));
@@ -701,6 +701,216 @@ await check("TV: brightness and contrast are a straight line on the ramp", async
   assert(Math.abs(r.slope - 0.8) < 0.02, `slope ${r.slope.toFixed(3)}, want 0.8`);
   assert(Math.abs(r.off - 25.5) < 2, `offset ${r.off.toFixed(1)}, want 25.5`);
   return `out = ${r.slope.toFixed(3)} · in + ${r.off.toFixed(1)} (want 0.8, 25.5)`;
+});
+
+// ---- Digital (Phase 5) ----
+// A clean camera and codec: ideal sensor, no move, full size, DCT at fixed quality.
+const DG = `(p = {}) => window.__t.healthy({ digital: Object.assign({ sensor: "ideal", noise: 0, smear: 0, move: "none", moveAmount: 0.5,
+  width: "source", codec: "dct", quality: 50, bitrate: 0, gop: 30, chroma: "4:2:0", range: 12, loss: 0, datamosh: "off", generations: 1 }, p) })`;
+const PSNR = `(a, b, x0 = 0, y0 = 0, x1 = a.width, y1 = a.height) => { let s = 0, n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let c = 0; c < 3; c++) { const i = (y * a.width + x) * 4 + c, d = a.data[i] - b.data[i]; s += d * d; n++; }
+  return 10 * Math.log10(255 * 255 / Math.max(1e-9, s / n)); }`;
+// Renders frames f0..f1 in order, returns the last picture.
+const SEQ = `async (look, f0, f1, each) => { const g = window.__gl, T = window.__t; let img;
+  for (let f = f0; f <= f1; f++) { g.engine.frame = f; img = await T.run(look, "signal"); if (each) await each(f, img); } return img; }`;
+
+await check("Digital: quality buys fidelity, and low quality shows the 8 × 8 grid", async () => {
+  const r = await page.evaluate(async ([DG, PSNR]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), psnr = eval(PSNR); await g.setPattern("card");
+    const src = await g.engine.readPixels("source"), out = {};
+    g.engine.frame = 0;
+    for (const q of [10, 30, 60, 90]) out[q] = psnr(await T.run(dg({ quality: q }), "signal"), src);
+    // blockiness on the ramp: steps across block edges vs inside blocks
+    await g.setPattern("ramp");
+    const img = await T.run(dg({ quality: 5 }), "signal");
+    let edge = 0, inner = 0, ne = 0, ni = 0;
+    for (let y = 8; y < 200; y++) for (let x = 1; x < 639; x++) {
+      const i = (y * 640 + x) * 4, d = Math.abs(img.data[i + 1] - img.data[i - 3]);
+      if (x % 8 === 0) { edge += d; ne++; } else { inner += d; ni++; }
+    }
+    out.block = (edge / ne) / Math.max(1e-3, inner / ni);
+    return out;
+  }, [DG, PSNR]);
+  const q = [10, 30, 60, 90].map((k) => r[k]);
+  for (let i = 1; i < q.length; i++) assert(q[i] > q[i - 1], `PSNR not rising with quality: ${q.map((v) => v.toFixed(1))}`);
+  assert(r.block > 2, `block edges only ${r.block.toFixed(2)}× the steps inside`);
+  return `PSNR ${q.map((v) => v.toFixed(1)).join(" → ")} dB (quality 10 → 90); at quality 5 block edges step ${r.block.toFixed(1)}× more`;
+});
+
+await check("Digital: chroma subsampling widens colour edges the way it says", async () => {
+  const r = await page.evaluate(async ([DG, YIQ]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), yiq = eval(YIQ); await g.setPattern("bars");
+    g.engine.frame = 0;
+    // colour difference from the source, averaged near the green|magenta edge (x) ...
+    const src = await g.engine.readPixels("source");
+    const err = (img) => { let s = 0, n = 0; const e = Math.round(4 * 640 / 7); for (let y = 60; y < 140; y++) for (let x = e - 6; x < e + 6; x++) { const a = yiq(img, x, y), b = yiq(src, x, y); s += Math.hypot(a[1] - b[1], a[2] - b[2]); n++; } return s / n; };
+    const out = {};
+    for (const c of ["4:4:4", "4:2:2", "4:2:0", "4:1:1"]) out[c] = err(await T.run(dg({ chroma: c, quality: 95 }), "signal"));
+    return out;
+  }, [DG, YIQ]);
+  const f = (k) => r[k].toFixed(1);
+  assert(r["4:4:4"] < r["4:2:2"] && r["4:2:2"] < r["4:1:1"], `colour error at a vertical edge: 4:4:4 ${f("4:4:4")}, 4:2:2 ${f("4:2:2")}, 4:1:1 ${f("4:1:1")}`);
+  assert(Math.abs(r["4:2:2"] - r["4:2:0"]) < 0.25 * r["4:2:2"], `4:2:0 and 4:2:2 should halve the same way across: ${f("4:2:2")} vs ${f("4:2:0")}`);
+  return `colour error at a vertical edge: 4:4:4 ${f("4:4:4")}, 4:2:2 ${f("4:2:2")}, 4:2:0 ${f("4:2:0")}, 4:1:1 ${f("4:1:1")}`;
+});
+
+await check("Digital: predicted frames find the camera's pan in their motion vectors", async () => {
+  const r = await page.evaluate(async ([DG, SEQ, PSNR]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), seq = eval(SEQ), psnr = eval(PSNR); await g.setPattern("card");
+    const D = await import("/app/digital.js");
+    // 0.58: the pan moves the picture 2 px a frame (Δtx / zoom), a whole number
+    const A = 0.58, look = dg({ move: "pan", moveAmount: A, gop: 300 });
+    const img = await seq(look, 30, 33);
+    const mv = await g.engine.digital.readVectors();
+    const a = D.cameraMove("pan", A, 32, 640, 480), b = D.cameraMove("pan", A, 33, 640, 480);
+    const want = Math.round((b.tx - a.tx) / b.a);
+    // only blocks with texture can tell where they came from
+    const mbW = 40, mbH = 30; let hits = 0, n = 0; const other = {};
+    for (let my = 2; my < mbH - 2; my++) for (let mx = 2; mx < mbW - 2; mx++) {
+      let s = 0, s2 = 0; for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const v = img.data[((my * 16 + y) * 640 + mx * 16 + x) * 4 + 1]; s += v; s2 += v * v; }
+      if (s2 / 256 - (s / 256) ** 2 < 200) continue;
+      const i = (my * mbW + mx) * 2; n++;
+      if (mv[i] === want && mv[i + 1] === 0) hits++; else { const k = mv[i] + "," + mv[i + 1]; other[k] = (other[k] || 0) + 1; }
+    }
+    return { want, n, hits: hits / n, other: Object.entries(other).sort((x, y) => y[1] - x[1]).slice(0, 3) };
+  }, [DG, SEQ, PSNR]);
+  assert(r.hits > 0.6, `only ${(r.hits * 100).toFixed(0)}% of inner blocks point at (${r.want}, 0); others ${JSON.stringify(r.other)}`);
+  return `${(r.hits * 100).toFixed(0)}% of ${r.n} textured macroblocks carry the pan's vector (${r.want}, 0)`;
+});
+
+await check("Digital: lost packets decode green on a keyframe and stay stale until the next one", async () => {
+  const r = await page.evaluate(async ([DG, SEQ]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), seq = eval(SEQ); await g.setPattern("card");
+    const green = (img) => { let n = 0; for (let i = 0; i < img.data.length; i += 4) if (img.data[i] < 8 && Math.abs(img.data[i + 1] - 135) < 6 && img.data[i + 2] < 8) n++; return n / (img.data.length / 4); };
+    const diff = (a, b) => { let n = 0; for (let i = 0; i < a.data.length; i++) if (Math.abs(a.data[i] - b.data[i]) > 2) n++; return n / a.data.length; };
+    const lossy = dg({ loss: 1, gop: 8, move: "pan", moveAmount: 0.3 }), clean = dg({ gop: 8, move: "pan", moveAmount: 0.3 });
+    const out = { green: [], diff: [] };
+    // keyframe at 16, damage through 23, keyframe at 24
+    const keep = {};
+    await seq(clean, 16, 24, async (f, img) => { keep[f] = img; });
+    await seq(lossy, 16, 24, async (f, img) => { out.green.push(green(img)); out.diff.push(diff(img, keep[f])); });
+    return out;
+  }, [DG, SEQ]);
+  const f = (a) => a.map((v) => (v * 100).toFixed(0) + "%").join(" ");
+  assert(r.green[0] > 0.05, `keyframe 16 shows ${f([r.green[0]])} green`);
+  assert(r.diff.slice(1, 8).every((v) => v > 0.02), `damage should persist through frames 17–23: ${f(r.diff)}`);
+  assert(r.green.slice(1, 8).every((v) => v > 0.01), `green should linger in predicted frames: ${f(r.green)}`);
+  assert(r.green[8] > 0.02, `keyframe 24 has its own losses: ${f([r.green[8]])}`);
+  return `green ${f(r.green)} · differs from a clean decode ${f(r.diff)} (frames 16–24)`;
+});
+
+await check("Digital: datamosh keeps moving old pixels past a cut where a keyframe would have cleaned up", async () => {
+  const r = await page.evaluate(async ([DG, SEQ, PSNR]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), seq = eval(SEQ), psnr = eval(PSNR);
+    const run = async (mosh) => {
+      await g.setPattern("card");
+      const look = dg({ gop: 8, datamosh: mosh, quality: 40 });
+      await seq(look, 0, 7);
+      g.swapPattern("bars");                       // a cut, in the same stream
+      const bars = await g.engine.readPixels("source");
+      const out = []; await seq(look, 8, 12, async (f, img) => out.push(psnr(img, bars)));
+      return out;
+    };
+    const clean = await run("off"), mosh = await run("on");
+    return { clean, mosh, steps: g.engine.digital.lastSteps };
+  }, [DG, SEQ, PSNR]);
+  const f = (a) => a.map((v) => v.toFixed(1)).join(" ");
+  assert(r.clean[0] > r.mosh[0] + 6, `at the cut: clean ${r.clean[0].toFixed(1)} dB vs mosh ${r.mosh[0].toFixed(1)} dB`);
+  assert(r.mosh.every((v, i) => v < r.clean[i] - 3), `mosh should stay far from the bars: clean ${f(r.clean)}, mosh ${f(r.mosh)}`);
+  return `PSNR against the new scene, frames 8–12: with the keyframe ${f(r.clean)} dB, datamoshed ${f(r.mosh)} dB`;
+});
+
+await check("Digital: a bitrate cap holds the budget, and moving pictures pay in quality", async () => {
+  const r = await page.evaluate(async ([DG, SEQ]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), seq = eval(SEQ); await g.setPattern("card");
+    const kbps = 200, target = kbps * 1000 / 30, bits = [], scales = {};
+    await seq(dg({ width: "320", bitrate: kbps, gop: 300, move: "pan", moveAmount: 0.6, quality: 60 }), 0, 40, async (f) => { if (f > 20) bits.push((await g.engine.digital.readRate()).lastbits); });
+    scales.moving = (await g.engine.digital.readRate()).scale;
+    await seq(dg({ width: "320", bitrate: kbps, gop: 300, quality: 60 }), 0, 40);
+    scales.still = (await g.engine.digital.readRate()).scale;
+    const mean = bits.reduce((a, b) => a + b, 0) / bits.length;
+    return { ratio: mean / target, scales };
+  }, [DG, SEQ]);
+  assert(Math.abs(r.ratio - 1) < 0.35, `spent ${(r.ratio * 100).toFixed(0)}% of the budget over frames 21–40`);
+  assert(r.scales.moving > r.scales.still * 1.5, `quantizer scale moving ${r.scales.moving.toFixed(2)} vs still ${r.scales.still.toFixed(2)}`);
+  return `${(r.ratio * 100).toFixed(0)}% of 200 kbit/s spent at 320 × 240; quantizer ×${r.scales.moving.toFixed(2)} panning vs ×${r.scales.still.toFixed(2)} still`;
+});
+
+await check("Digital: Bayer makes false colour, the camcorder smears colour down, smear streaks the column", async () => {
+  const r = await page.evaluate(async ([DG, YIQ]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), yiq = eval(YIQ);
+    g.engine.frame = 0;
+    const raw = (p) => dg(Object.assign({ codec: "none" }, p));
+    await g.setPattern("zoneplate");
+    const chroma = (img) => { let s = 0, n = 0; for (let y = 0; y < img.height; y += 3) for (let x = 0; x < img.width; x += 3) { const [, I, Q] = yiq(img, x, y); s += Math.hypot(I, Q); n++; } return s / n; };
+    const ideal = chroma(await T.run(raw({ sensor: "ideal" }), "signal"));
+    const bayer = chroma(await T.run(raw({ sensor: "bayer" }), "signal"));
+    // camcorder: the colour of row y comes partly from row y-1: rows below a horizontal colour edge
+    await g.setPattern("card");
+    const src = await g.engine.readPixels("source"), cam = await T.run(raw({ sensor: "camcorder" }), "signal");
+    let worst = 0, wy = 0;
+    for (let y = 1; y < src.height; y++) { let a = 0; for (let x = 0; x < src.width; x++) { const p = yiq(src, x, y), q = yiq(cam, x, y); a += Math.hypot(p[1] - q[1], p[2] - q[2]); } a /= src.width; if (a > worst) { worst = a; wy = y; } }
+    let srcEdge = 0; for (let x = 0; x < src.width; x++) { const p = yiq(src, x, wy), q = yiq(src, x, wy - 1); srcEdge += Math.hypot(p[1] - q[1], p[2] - q[2]); } srcEdge /= src.width;
+    // smear: the column with the most clipped pixels lifts where it was not clipped;
+    // a column with none stays put
+    for (const name of ["sprite", "card", "bars", "ramp"]) {
+      await g.setPattern(name);
+      var sp = await g.engine.readPixels("source"), sm = await T.run(raw({ smear: 1 }), "signal");
+      const L = (img, x, y) => { const i = (y * img.width + x) * 4; return (0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2]) / 255; };
+      var clipped = []; for (let x = 0; x < sp.width; x++) { let n = 0; for (let y = 0; y < sp.height; y++) if (L(sp, x, y) > 0.97) n++; clipped.push(n); }
+      var col = clipped.indexOf(Math.max(...clipped)), farCol = clipped.indexOf(0);
+      if (farCol >= 0 && clipped[col] > 0) break;
+    }
+    const lift = (x) => { let s = 0, n = 0; for (let y = 0; y < sp.height; y++) { const i = (y * sp.width + x) * 4; if (sp.data[i] > 230 || sp.data[i + 1] > 230 || sp.data[i + 2] > 230) continue; s += sm.data[i + 2] - sp.data[i + 2]; n++; } return n ? s / n : 0; };
+    return { ideal, bayer, worst, srcEdge, smear: lift(col), far: lift(farCol) };
+  }, [DG, YIQ]);
+  assert(r.bayer > r.ideal * 3 + 2, `false colour: Bayer ${r.bayer.toFixed(1)} vs ideal ${r.ideal.toFixed(1)}`);
+  assert(r.worst > 8 && r.srcEdge > 8, `camcorder colour error ${r.worst.toFixed(1)} at a colour edge (${r.srcEdge.toFixed(1)})`);
+  assert(r.smear > 3 && r.smear > 5 * Math.max(0.5, r.far), `smear column lifted ${r.smear.toFixed(1)}, a column far away ${r.far.toFixed(1)}`);
+  return `zone plate colour: ideal ${r.ideal.toFixed(1)}, Bayer ${r.bayer.toFixed(1)}; camcorder colour off by ${r.worst.toFixed(1)} on an edge row; smear lifts its column ${r.smear.toFixed(1)} vs ${r.far.toFixed(1)}`;
+});
+
+await check("Digital: Video 1 paints 4 × 4 blocks in at most two 15-bit colours and skips what did not change", async () => {
+  const r = await page.evaluate(async ([DG, SEQ]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), seq = eval(SEQ); await g.setPattern("card");
+    const look = dg({ codec: "video1", quality: 40, gop: 300 });
+    const frames = []; await seq(look, 0, 2, async (f, img) => frames.push(img));
+    const img = frames[0];
+    let worst = 0, off15 = 0;
+    for (let by = 0; by < img.height / 4; by++) for (let bx = 0; bx < img.width / 4; bx++) {
+      const set = new Set();
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+        const k = ((by * 4 + j) * img.width + bx * 4 + i) * 4; set.add(img.data[k] + "," + img.data[k + 1] + "," + img.data[k + 2]);
+        for (let c = 0; c < 3; c++) { const v = img.data[k + c], q = v >> 3; if (v !== ((q << 3) | (q >> 2))) off15++; }
+      }
+      worst = Math.max(worst, set.size);
+    }
+    let same = true; for (let i = 0; i < img.data.length; i++) if (frames[1].data[i] !== frames[2].data[i]) { same = false; break; }
+    return { worst, off15, same };
+  }, [DG, SEQ]);
+  assert(r.worst <= 2, `a block with ${r.worst} colours`);
+  assert(r.off15 === 0, `${r.off15} values are not 15-bit colours`);
+  assert(r.same, "a still picture should be skipped whole on predicted frames");
+  return `≤ ${r.worst} colours per block, all 15-bit; predicted frames of a still are skipped`;
+});
+
+await check("Digital: recompressions lose more each time; a chain replays exactly", async () => {
+  const r = await page.evaluate(async ([DG, SEQ, PSNR]) => {
+    const T = window.__t, g = window.__gl, dg = eval(DG), seq = eval(SEQ), psnr = eval(PSNR); await g.setPattern("card");
+    const src = await g.engine.readPixels("source"), gens = [];
+    g.engine.frame = 0;
+    for (const n of [1, 2, 4, 8]) gens.push(psnr(await T.run(dg({ generations: n, quality: 40 }), "signal"), src));
+    const look = dg({ move: "swirl", loss: 0.3, gop: 6, noise: 0.3, sensor: "bayer" });
+    const a = await seq(look, 100, 109), b = await seq(look, 100, 109);
+    let same = true; for (let i = 0; i < a.data.length; i++) if (a.data[i] !== b.data[i]) { same = false; break; }
+    // the same frame again is the cached picture
+    const c = await T.run(look, "signal"); let cached = true; for (let i = 0; i < a.data.length; i++) if (a.data[i] !== c.data[i]) { cached = false; break; }
+    return { gens, same, cached };
+  }, [DG, SEQ, PSNR]);
+  for (let i = 1; i < r.gens.length; i++) assert(r.gens[i] < r.gens[i - 1], `PSNR by recompressions ${r.gens.map((v) => v.toFixed(2))}`);
+  assert(r.same, "replaying frames 100–109 gave different pixels");
+  assert(r.cached, "rendering frame 109 again changed it");
+  return `PSNR ${r.gens.map((v) => v.toFixed(1)).join(" → ")} dB after 1, 2, 4, 8 encodes; chains replay exactly`;
 });
 
 await check("a still runs like a tape when the look moves, and stays put when it does not", async () => {

@@ -1,6 +1,7 @@
 // The app: wires the engine, the sources, the sidebar and the themes.
 
 import { Engine, GpuUnavailable } from "./engine.js";
+import { stageById } from "./schema.js";
 import { defaultLook, isIdle, normalizeLook, setParam, toPreset, fromPreset, parseHash, buildHash } from "./look.js";
 import { fromFile, fromCamera, fromPattern, fromVideoUrl } from "./sources.js";
 import { buildStages, syncStages, buildChain, buildShelf, fillPatternSelect } from "./ui.js";
@@ -44,6 +45,15 @@ function applyLook(look, { hash = true } = {}) {
 }
 
 function onParam(stageId, paramId, value) {
+  if (paramId === "__format") {
+    // a format preset: every value it names, and the stage on
+    const f = stageById[stageId].formats?.find((x) => x.name === value);
+    if (!f) return;
+    let look = setParam(state.look, stageId, "on", true);
+    for (const [k, v] of Object.entries(f.values)) look = setParam(look, stageId, k, v);
+    applyLook(look);
+    return;
+  }
   applyLook(setParam(state.look, stageId, paramId, value));
 }
 
@@ -177,7 +187,7 @@ function setCompare(on) {
 
 // A still runs like a tape when the look moves on its own (NTSC crawl and
 // noise, the VCR, the TV): the frame counter advances at 30 per second.
-const MOVING = ["ntsc", "vcr", "tv"];
+const MOVING = ["digital", "ntsc", "vcr", "tv"];
 const stillClock = { t0: performance.now(), frozen: false };
 function lookMoves() { return MOVING.some((id) => state.look[id].on && !isIdle(state.look, id)); }
 

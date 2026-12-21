@@ -22,6 +22,7 @@ import { isHealthy, isIdle } from "./look.js";
 import { ntscPipelines, encodeNtsc } from "./ntsc.js";
 import { vcrPipelines, encodeVcr } from "./vcr.js";
 import { tvPipeline, encodeTv } from "./tv.js";
+import { DigitalStage } from "./digital.js";
 
 const GAMMA = /* wgsl */ `
 fn dec(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
@@ -318,6 +319,8 @@ export class Engine {
     this.ntscPipes = ntscPipelines(device);
     this.vcrPipes = vcrPipelines(device);
     this.tvPipe = tvPipeline(device);
+    this.digital = new DigitalStage(this);
+    this.sourceId = 0;
     this.buffers = {};
     const pm = device.createShaderModule({ code: PRESENT_WGSL });
     this.presentPipe = device.createRenderPipeline({
@@ -366,7 +369,7 @@ export class Engine {
   // keepHistory: a new picture of the same scene (tests of persistence).
   setSource(src, { keepHistory = false } = {}) {
     this.source = src;
-    if (!keepHistory) this.historyValid = false;
+    if (!keepHistory) { this.historyValid = false; this.sourceId++; }  // a new stream: the codec starts over
     if (src) this._upload(true);
   }
 
@@ -429,6 +432,11 @@ export class Engine {
       const out = this._pooled(`id${i % 2}`, tex.width, tex.height);
       this._dispatch(cp, this.pipes.copy, [tex.createView(), out.createView()], out.width, out.height);
       tex = out;
+    }
+
+    // Digital: skipped when idle (a perfect sensor, no move, full size, no codec).
+    if (L.digital.on && !isIdle(L, "digital")) {
+      tex = this.digital.encode(cp, tex, L.digital, this.frame, this.source?.kind === "image", this.sourceId);
     }
 
     // NTSC: skipped when healthy (an ideal link leaves the picture untouched).
