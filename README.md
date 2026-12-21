@@ -5,7 +5,7 @@ digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 3 (the tape).** The app opens images, videos, the webcam and
+**Status: Phase 4 (the set).** The app opens images, videos, the webcam and
 seven test patterns, crops them, and runs them through simulated gear:
 
 - **NTSC composite**: brightness and colour share one signal on a 3.58 MHz
@@ -16,6 +16,10 @@ seven test patterns, crops them, and runs them through simulated gear:
   scratches, creases and mold that live on the tape and come back in the same
   place; dirty and clogged heads, tracking bars, head-switching noise, up to
   three generations of dubs.
+- **TV set**: snow and the colour killer on a weak signal, fine tuning
+  (soft and faded one way, ringing and sound bars the other), ghosts,
+  interference; vertical hold that rolls the picture, horizontal hold that
+  tears it into diagonal bands, flagging; brightness and contrast.
 - **CRT**: a beam that widens with brightness, scanline gaps, aperture
   grille, slot or shadow mask, glow, convergence error, curvature, vignette
   and phosphor persistence. **Integer** snaps the scanlines to whole screen

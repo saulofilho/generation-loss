@@ -157,7 +157,7 @@ Each phase ends with something usable, tested, and shown on the page.
 | 1 ✅ | **CRT** + downscale (chunky/smooth) + integer scale | A sprite on a dark background looks like a real TV close-up |
 | 2 ✅ | **NTSC** composite encode/decode, notch/comb, noise, dot crawl | Multiburst and bars measure right; dot crawl moves |
 | 3 ✅ | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
-| 4 | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
+| 4 ✅ | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
 | 5 | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
 | 6 | **Timeline + export**: keyframes, MP4 with audio, GIF, PNG, Viewport | Export frame = preview frame, byte for byte |
 | 7 | **Site + looks**: landing page, 20+ bundled looks, share links, README | Published on GitHub Pages |
@@ -260,6 +260,37 @@ the preview, scaling and export-size questions early.
   pixels 3045 with the compensator off, 108 (sparks) on; head switch from row
   469 of 480; 2 MHz 105.5 → 101.5 → 98.0 and noise 3.2 → 4.4 → 5.3 over three
   generations; 30 renders/s with three generations.
+
+### Phase 4 notes (done 2026-12-21)
+
+- `docs/app/tv.js`, after the VCR: one compute pass per pixel, in µs along
+  the line (52.6 active, 63.5 whole, 10.9 of blanking before) and field lines
+  (240 visible from line 21 of 262.5). No resampling, so an idle look stays
+  exact.
+- **Sync**: lock range 0.15 × (0.3 + 0.7 × signal). Vertical hold past it
+  rolls the picture at (|v| − lock) × 40 lines per frame with the 22.5-line
+  blanking bar running through. Horizontal hold inside it shifts the picture
+  (4 µs per unit); past it the line slips 4 × (|h| − lock)² µs per line, so
+  the picture shears into diagonal bands, one just past lock and a dozen at
+  the end. Flagging bends the top. Roll and slip phases are reduced on the
+  CPU in double precision.
+- **Tuner**: fine tuning + softens (−3 dB from 4.2 down to 0.8 MHz) and fades
+  the colour (× 1 − t); − rings, sends edge detail into the chroma on the
+  subcarrier's phase (fringes that crawl) and drifts three sound bars.
+  Ghost = (direct + g · late) / (1 + g), late by 0.5–6 µs. Interference: a
+  1.7 MHz diagonal beat. Snow with ~4 MHz of bandwidth (correlated over
+  0.12 µs, whatever the width), amplitude (1 − signal)^1.3, coloured
+  confetti until the colour killer cuts in below ~0.3, flickering at the edge.
+- **Knobs**: brightness and contrast.
+- `inert` params (VCR cassette, ghost delay) and `isIdle()`: a stage is
+  skipped when every param but the inert ones is healthy.
+- Default look: signal 0.92, a touch of snow.
+- Measured: luma σ 0.0 → 3.2 → 19.3 → 36.3 → 56.1 for signal 1, 0.9, 0.6,
+  0.35, 0.15, colour 78 at 0.6 and 0.0 at 0.15; 3 MHz 0.78 → 0.51 → 0.09 at
+  tuning +0.3/+0.6/+0.9, colour × 0.40 at +0.6; ghost at 37 px for 3 µs (want
+  36.5); interference every 7 px (want 7.2); blanking bar 45 rows (want 45.0),
+  −28 rows per frame (want −28.0); H hold 0.1 shifts every row 5 px (want 5);
+  brightness/contrast fit 0.800 · in + 25.4 (want 0.8, 25.5).
 
 ## Licensing and credits
 

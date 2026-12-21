@@ -91,7 +91,7 @@ for (const t of ["a", "b", "c"]) {
       stages: document.querySelectorAll(".stage").length, ready: document.querySelectorAll('.stage[data-ready="true"]').length }));
     assert(!info.err, info.err);
     assert(info.theme === t, `theme is ${info.theme}`);
-    assert(info.stages === 7 && info.ready === 5, `${info.stages} stages, ${info.ready} ready`);
+    assert(info.stages === 7 && info.ready === 6, `${info.stages} stages, ${info.ready} ready`);
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(ROOT, `test-results/theme-${t}.png`) });
     assert(errors.length === 0, errors.join(" | "));
@@ -569,6 +569,138 @@ await check("VCR: head switching touches only the bottom lines; dubs lose detail
   assert(r.dub[1] < r.dub[0] && r.dub[2] < r.dub[1], `2 MHz by generation ${r.dub.map((v) => v.toFixed(1))}`);
   assert(r.sigma[2] > r.sigma[0] * 1.3, `noise by generation ${r.sigma.map((v) => v.toFixed(2))}`);
   return `head switch from row ${r.first}/${r.h}; 2 MHz ${r.dub.map((v) => v.toFixed(1)).join(" → ")}; noise ${r.sigma.map((v) => v.toFixed(1)).join(" → ")}`;
+});
+
+// ---- TV (Phase 4) ----
+const TVL = `(p = {}) => window.__t.healthy({ tv: Object.assign({}, p) })`;
+const XSHIFT = `(a, b, y, range = 60) => { // best horizontal shift taking row y of a to row y of b
+  let best = 0, bv = -Infinity; const lum = (img, x) => { const i = (y * img.width + x) * 4; return 0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2]; };
+  for (let s = -range; s <= range; s++) { let v = 0, n = 0; for (let x = range; x < a.width - range; x++) { const d = lum(a, x) - lum(b, x + s); v -= d * d; n++; } v /= n; if (v > bv) { bv = v; best = s; } }
+  return best; }`;
+
+await check("TV: snow grows as the signal weakens, and the colour killer drops the colour", async () => {
+  const r = await page.evaluate(async ([TVL, YIQ]) => {
+    const T = window.__t, g = window.__gl, tv = eval(TVL), yiq = eval(YIQ); await g.setPattern("bars");
+    g.engine.frame = 3;
+    const stat = (img) => { let s = 0, s2 = 0, n = 0, c = 0; for (let y = 80; y < 120; y++) for (let x = 100; x < 160; x++) { const [Y, I, Q] = yiq(img, x, y); s += Y; s2 += Y * Y; c += Math.hypot(I, Q); n++; } return { sd: Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2)), chroma: c / n }; };
+    const out = {};
+    for (const signal of [1, 0.9, 0.6, 0.35, 0.15]) out[signal] = stat(await T.run(tv({ signal }), "signal"));
+    g.engine.frame = 0;
+    return out;
+  }, [TVL, YIQ]);
+  const sd = [1, 0.9, 0.6, 0.35, 0.15].map((k) => r[k].sd);
+  for (let i = 1; i < sd.length; i++) assert(sd[i] > sd[i - 1], `snow not growing: ${sd.map((v) => v.toFixed(1))}`);
+  assert(r[1].sd < 0.6, `strong signal noisy: ${r[1].sd.toFixed(2)}`);
+  assert(r[0.6].chroma > 30, `colour gone too early at 0.6: ${r[0.6].chroma.toFixed(1)}`);
+  assert(r[0.15].chroma < 1, `colour killer left ${r[0.15].chroma.toFixed(1)} at 0.15`);
+  return `luma σ ${sd.map((v) => v.toFixed(1)).join(" → ")} (signal 1 → 0.15); colour ${r[0.6].chroma.toFixed(0)} at 0.6, ${r[0.15].chroma.toFixed(1)} at 0.15`;
+});
+
+await check("TV: fine tuning one way softens and fades, the other way rings", async () => {
+  const r = await page.evaluate(async ([TVL, YIQ]) => {
+    const T = window.__t, g = window.__gl, tv = eval(TVL), yiq = eval(YIQ);
+    const P = await import("/app/patterns.js"); await g.setPattern("multiburst");
+    const k3 = P.MULTIBURST_MHZ.indexOf(3), groups = P.MULTIBURST_MHZ.length;
+    const amp = (img) => { const gw = img.width / (groups + 1), y = img.height >> 1; let lo = 255, hi = 0;
+      for (let x = Math.round((k3 + 1.25) * gw); x < Math.round((k3 + 1.75) * gw); x++) { const Y = yiq(img, x, y)[0]; lo = Math.min(lo, Y); hi = Math.max(hi, Y); } return (hi - lo) / 2; };
+    const src = amp(await g.engine.readPixels("source"));
+    const resp = []; for (const t of [0.3, 0.6, 0.9]) resp.push(amp(await T.run(tv({ tuning: t }), "signal")) / src);
+    await g.setPattern("bars");
+    const sat = async (t) => { const img = await T.run(tv({ tuning: t }), "signal"); const [, I, Q] = yiq(img, Math.round(5.5 * 640 / 7), 100); return Math.hypot(I, Q); };
+    const s0 = await sat(0), s6 = await sat(0.6);
+    // overshoot past the edges of the grid's lines
+    await g.setPattern("grid");
+    const peak = async (t) => { const img = await T.run(tv({ tuning: t }), "signal"); let m = 0; for (let x = 0; x < img.width; x++) m = Math.max(m, yiq(img, x, 240)[0]); let lo = 255; for (let x = 0; x < img.width; x++) lo = Math.min(lo, yiq(img, x, 240)[0]); return [m, lo]; };
+    return { resp, s0, s6, clean: await peak(0), ring: await peak(-0.8) };
+  }, [TVL, YIQ]);
+  assert(r.resp[0] > r.resp[1] && r.resp[1] > r.resp[2], `3 MHz not falling with +tuning: ${r.resp.map((v) => v.toFixed(2))}`);
+  assert(r.resp[2] < 0.2, `still sharp at +0.9: ${r.resp[2].toFixed(2)}`);
+  assert(Math.abs(r.s6 / r.s0 - 0.4) < 0.05, `colour at +0.6 is ${(r.s6 / r.s0).toFixed(2)} of normal, want 0.40`);
+  assert(r.ring[0] > r.clean[0] + 10 || r.ring[1] < r.clean[1] - 10, `no overshoot at −0.8: ${r.ring} vs ${r.clean}`);
+  return `3 MHz ${r.resp.map((v) => v.toFixed(2)).join(" → ")} at +0.3/+0.6/+0.9; colour ×${(r.s6 / r.s0).toFixed(2)} at +0.6; range ${r.clean.map((v) => v.toFixed(0)).join("–")} → ${r.ring.map((v) => v.toFixed(0)).join("–")} at −0.8`;
+});
+
+await check("TV: a ghost lands at its delay, interference at its frequency", async () => {
+  const r = await page.evaluate(async ([TVL, YIQ]) => {
+    const T = window.__t, g = window.__gl, tv = eval(TVL), yiq = eval(YIQ); await g.setPattern("card"); // not periodic, unlike the grid
+    g.engine.frame = 2;
+    const clean = await T.run(tv(), "signal"), ghosted = await T.run(tv({ ghost: 0.6, ghostDelay: 3 }), "signal");
+    // received = (direct + 0.6 · late) / 1.6: what is left of 1.6 · received − direct is the
+    // late copy; find the shift that matches it best
+    const y = 230, lum = (img, x) => yiq(img, x, y)[0];
+    let best = 0, bv = Infinity;
+    for (let s = 1; s < 60; s++) { let v = 0; for (let x = 60; x < 600; x++) { const e = lum(ghosted, x) * 1.6 - lum(clean, x) - 0.6 * lum(clean, x - s); v += e * e; } if (v < bv) { bv = v; best = s; } }
+    const inter = await T.run(tv({ interference: 1 }), "signal");
+    // dominant period of the difference along a row (autocorrelation)
+    const d = []; for (let x = 0; x < 640; x++) d.push(lum(inter, x) - lum(clean, x));
+    let per = 0, pv = -Infinity;
+    for (let s = 4; s < 60; s++) { let v = 0; for (let x = 0; x + s < 640; x++) v += d[x] * d[x + s]; if (v > pv) { pv = v; per = s; } }
+    g.engine.frame = 0;
+    return { ghost: best, period: per };
+  }, [TVL, YIQ]);
+  const want = 3 * 640 / 52.6, wantP = 640 / 52.6 / 1.7;
+  assert(Math.abs(r.ghost - want) <= 1, `ghost at ${r.ghost} px, want ${want.toFixed(1)}`);
+  assert(Math.abs(r.period - wantP) <= 1, `interference period ${r.period} px, want ${wantP.toFixed(1)}`);
+  return `ghost at ${r.ghost} px (want ${want.toFixed(1)}), interference every ${r.period} px (want ${wantP.toFixed(1)})`;
+});
+
+await check("TV: vertical hold rolls the picture past its lock range, sooner on a weak signal", async () => {
+  const r = await page.evaluate(async ([TVL, ROWDIFF]) => {
+    const T = window.__t, g = window.__gl, tv = eval(TVL); await g.setPattern("card");
+    const TVM = await import("/app/tv.js");
+    const black = (img) => { let n = 0; for (let y = 0; y < img.height; y++) { let s = 0; for (let x = 0; x < img.width; x++) s += img.data[(y * img.width + x) * 4 + 1]; if (s === 0) n++; } return n; };
+    const src = await g.engine.readPixels("source");
+    const same = (a, b) => { for (let i = 0; i < a.data.length; i++) if (a.data[i] !== b.data[i]) return false; return true; };
+    g.engine.frame = 10; const locked = await T.run(tv({ vhold: 0.1 }), "signal");
+    g.engine.frame = 10; const weak = await T.run(tv({ vhold: 0.1, signal: 0.3 }), "signal");
+    const v = 0.5, f0 = 10, f1 = 11;
+    g.engine.frame = f0; const a = await T.run(tv({ vhold: v }), "signal");
+    g.engine.frame = f1; const b = await T.run(tv({ vhold: v }), "signal");
+    // the blanking bar's top row in each frame
+    const barTop = (img) => { const rows = []; for (let y = 0; y < img.height; y++) { let s = 0; for (let x = 0; x < img.width; x++) s += img.data[(y * img.width + x) * 4 + 1]; rows.push(s === 0); } for (let y = 0; y < img.height; y++) if (rows[y] && !rows[(y - 1 + img.height) % img.height]) return y; return -1; };
+    const rate = TVM.syncState({ vhold: v, hhold: 0, signal: 1 }, 0).rate;
+    g.engine.frame = 0;
+    return { lockedSame: same(locked, src), weakSame: same(weak, src), bar: black(a), t0: barTop(a), t1: barTop(b), rate, h: a.height };
+  }, [TVL, ROWDIFF]);
+  const barWant = (262.5 - 240) * r.h / 240, step = -r.rate * r.h / 240;
+  let moved = r.t1 - r.t0; if (moved > r.h / 2) moved -= r.h; if (moved < -r.h / 2) moved += r.h;
+  assert(r.lockedSame, "vhold 0.1 on a strong signal moved the picture");
+  assert(!r.weakSame, "vhold 0.1 on a weak signal (0.3) should roll");
+  assert(Math.abs(r.bar - barWant) <= 2, `blanking bar ${r.bar} rows, want ${barWant.toFixed(1)}`);
+  assert(Math.abs(moved - step) <= 1.5, `bar moved ${moved} rows in a frame, want ${step.toFixed(1)}`);
+  return `bar ${r.bar} rows (want ${barWant.toFixed(1)}), ${moved} rows per frame (want ${step.toFixed(1)})`;
+});
+
+await check("TV: horizontal hold shifts the picture inside its lock range and tears it past it", async () => {
+  const r = await page.evaluate(async ([TVL, XSHIFT]) => {
+    const T = window.__t, g = window.__gl, tv = eval(TVL), xshift = eval(XSHIFT); await g.setPattern("card");
+    g.engine.frame = 4;
+    const src = await g.engine.readPixels("source"), lockedImg = await T.run(tv({ hhold: 0.1 }), "signal");
+    const rows = [120, 240, 360], locked = rows.map((y) => xshift(src, lockedImg, y));
+    const torn = await T.run(tv({ hhold: 0.5 }), "signal"), tears = rows.map((y) => xshift(src, torn, y, 120));
+    g.engine.frame = 0;
+    return { locked, tears };
+  }, [TVL, XSHIFT]);
+  const want = Math.round(0.1 * 4 * 640 / 52.6);
+  assert(r.locked.every((s) => Math.abs(s - want) <= 1), `locked shift ${r.locked}, want ${want} on every row`);
+  const spread = Math.max(...r.tears) - Math.min(...r.tears);
+  assert(spread >= 20, `past lock, rows shifted ${r.tears}: not torn`);
+  return `locked: ${r.locked.join("/")} px (want ${want}); past lock: ${r.tears.join("/")} px`;
+});
+
+await check("TV: brightness and contrast are a straight line on the ramp", async () => {
+  const r = await page.evaluate(async ([TVL, YIQ]) => {
+    const T = window.__t, g = window.__gl, tv = eval(TVL), yiq = eval(YIQ); await g.setPattern("ramp");
+    const src = await g.engine.readPixels("source"), out = await T.run(tv({ brightness: 0.1, contrast: 0.8 }), "signal");
+    // least-squares fit out = a·src + b over mid-grey pixels of one row
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0; const y = 60;
+    for (let x = 0; x < src.width; x++) { const a = yiq(src, x, y)[0], b = yiq(out, x, y)[0]; if (a < 30 || a > 220) continue; n++; sx += a; sy += b; sxx += a * a; sxy += a * b; }
+    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx), off = (sy - slope * sx) / n;
+    return { slope, off };
+  }, [TVL, YIQ]);
+  assert(Math.abs(r.slope - 0.8) < 0.02, `slope ${r.slope.toFixed(3)}, want 0.8`);
+  assert(Math.abs(r.off - 25.5) < 2, `offset ${r.off.toFixed(1)}, want 25.5`);
+  return `out = ${r.slope.toFixed(3)} · in + ${r.off.toFixed(1)} (want 0.8, 25.5)`;
 });
 
 await check("a still runs like a tape when the look moves, and stays put when it does not", async () => {

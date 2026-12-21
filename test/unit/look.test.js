@@ -135,3 +135,24 @@ test("VCR: idle only with a lossless recorder and a perfect tape, whatever the c
   assert.ok(!vcrIdle(defaultLook().vcr, P));
   assert.deepEqual(Object.keys(SPEEDS), stageById.vcr.params.find((p) => p.id === "speed").options);
 });
+
+import { isIdle } from "../../docs/app/look.js";
+import { syncState, lockRange, FIELD_LINES, LINE_US } from "../../docs/app/tv.js";
+test("TV: idle only when healthy, whatever the ghost's delay", () => {
+  const h = healthyLook();
+  assert.ok(isIdle(h, "tv"));
+  assert.ok(isIdle({ ...h, tv: { ...h.tv, ghostDelay: 5 } }, "tv"));
+  assert.ok(!isIdle({ ...h, tv: { ...h.tv, signal: 0.9 } }, "tv"));
+  assert.ok(!isIdle(defaultLook(), "tv"));
+});
+test("TV sync: locks inside the range, narrower on a weak signal; phases stay in range", () => {
+  assert.ok(lockRange(0.2) < lockRange(1));
+  const tv = (p) => ({ signal: 1, hhold: 0, vhold: 0, ...p });
+  assert.deepEqual(syncState(tv({ vhold: 0.1, hhold: 0.1 }), 99), { roll: 0, rate: 0, shift: 0.4, slip: 0, phase: 0 });
+  assert.ok(syncState(tv({ vhold: 0.1, signal: 0.2 }), 99).rate > 0);
+  for (const f of [0, 1, 1e6, 123456789]) {
+    const s = syncState(tv({ vhold: -0.7, hhold: 0.9 }), f);
+    assert.ok(s.roll >= 0 && s.roll < FIELD_LINES, `roll ${s.roll}`);
+    assert.ok(s.phase >= 0 && s.phase < LINE_US, `phase ${s.phase}`);
+  }
+});

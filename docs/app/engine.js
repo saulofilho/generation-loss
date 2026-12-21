@@ -18,10 +18,10 @@
 // same look, source and frame give the same pixels.
 
 import { cropRect, fitRect, downscaleSize, crtScale } from "./geometry.js";
-import { isHealthy } from "./look.js";
+import { isHealthy, isIdle } from "./look.js";
 import { ntscPipelines, encodeNtsc } from "./ntsc.js";
-import { vcrPipelines, encodeVcr, vcrIdle } from "./vcr.js";
-import { stageById } from "./schema.js";
+import { vcrPipelines, encodeVcr } from "./vcr.js";
+import { tvPipeline, encodeTv } from "./tv.js";
 
 const GAMMA = /* wgsl */ `
 fn dec(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
@@ -317,6 +317,7 @@ export class Engine {
     };
     this.ntscPipes = ntscPipelines(device);
     this.vcrPipes = vcrPipelines(device);
+    this.tvPipe = tvPipeline(device);
     this.buffers = {};
     const pm = device.createShaderModule({ code: PRESENT_WGSL });
     this.presentPipe = device.createRenderPipeline({
@@ -327,7 +328,7 @@ export class Engine {
     });
 
     const ub = (size) => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.ubuf = { crop: ub(32), ntsc: ub(64), down: ub(32), blurX: ub(32), blurY: ub(32), crt: ub(64), present: ub(48), vcr: [ub(96), ub(96), ub(96)] };
+    this.ubuf = { crop: ub(32), ntsc: ub(64), down: ub(32), blurX: ub(32), blurY: ub(32), crt: ub(64), present: ub(48), vcr: [ub(96), ub(96), ub(96)], tv: ub(80) };
     this.dummy = this._tex(1, 1);
 
     this.source = null;
@@ -449,7 +450,10 @@ export class Engine {
       }
     }
     // VCR: skipped when idle (a lossless recorder and a perfect tape).
-    if (L.vcr.on && !vcrIdle(L.vcr, stageById.vcr.params)) tex = encodeVcr(this, cp, tex, L.vcr, this.frame);
+    if (L.vcr.on && !isIdle(L, "vcr")) tex = encodeVcr(this, cp, tex, L.vcr, this.frame);
+
+    // TV: skipped when idle (a strong, well-tuned station, a set in good order).
+    if (L.tv.on && !isIdle(L, "tv")) tex = encodeTv(this, cp, tex, L.tv, this.frame);
 
     this.signal = tex;
     this.signalSize = { w: tex.width, h: tex.height };

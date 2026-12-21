@@ -36,7 +36,7 @@ export const SPEEDS = {
 
 // True when the stage has nothing to do (the cassette number alone changes nothing).
 export function vcrIdle(v, params) {
-  return params.every((p) => p.id === "cassette" || v[p.id] === p.healthy);
+  return params.every((p) => p.inert || v[p.id] === p.healthy);
 }
 
 const COMMON = /* wgsl */ `

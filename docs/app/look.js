@@ -74,6 +74,14 @@ export function isHealthy(look, stageId) {
   return s.params.every((p) => look[stageId][p.id] === p.healthy);
 }
 
+// True when the stage would leave the picture untouched: every param healthy
+// except the inert ones, which only matter once another param is not (the
+// cassette number, the ghost's delay).
+export function isIdle(look, stageId) {
+  const s = STAGES.find((x) => x.id === stageId);
+  return s.params.every((p) => p.inert || look[stageId][p.id] === p.healthy);
+}
+
 // Only what differs from the defaults: keeps presets and links short.
 export function diffFromDefault(look) {
   const def = defaultLook(), out = {};

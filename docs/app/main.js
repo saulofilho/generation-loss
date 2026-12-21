@@ -1,7 +1,7 @@
 // The app: wires the engine, the sources, the sidebar and the themes.
 
 import { Engine, GpuUnavailable } from "./engine.js";
-import { defaultLook, isHealthy, normalizeLook, setParam, toPreset, fromPreset, parseHash, buildHash } from "./look.js";
+import { defaultLook, isIdle, normalizeLook, setParam, toPreset, fromPreset, parseHash, buildHash } from "./look.js";
 import { fromFile, fromCamera, fromPattern, fromVideoUrl } from "./sources.js";
 import { buildStages, syncStages, buildChain, buildShelf, fillPatternSelect } from "./ui.js";
 import { drawWaveform, drawVectorscope } from "./scopes.js";
@@ -176,10 +176,10 @@ function setCompare(on) {
 // ---------- loop ----------
 
 // A still runs like a tape when the look moves on its own (NTSC crawl and
-// noise, the VCR): the frame counter advances at 30 per second.
-const MOVING = ["ntsc", "vcr"];
+// noise, the VCR, the TV): the frame counter advances at 30 per second.
+const MOVING = ["ntsc", "vcr", "tv"];
 const stillClock = { t0: performance.now(), frozen: false };
-function lookMoves() { return MOVING.some((id) => state.look[id].on && !isHealthy(state.look, id)); }
+function lookMoves() { return MOVING.some((id) => state.look[id].on && !isIdle(state.look, id)); }
 
 let scopeBusy = false;
 function tick() {
