@@ -30,9 +30,13 @@ function serve() {
 }
 
 const results = [];
-const only = process.argv[2] ? new RegExp(process.argv[2], "i") : null;
+// A filter ("digital") or a part ("--part=1"): 1 is the stages, 2 is video,
+// timeline and export, 3 is the site. The page always loads first.
+const part = process.argv.find((a) => a.startsWith("--part="))?.slice(7), filter = process.argv.slice(2).find((a) => !a.startsWith("--"));
+const LATE = /^(Export|Timeline|a video plays|a still runs)/, ALWAYS = /console errors|theme/i;
+const only = filter ? new RegExp(filter, "i") : part ? { test: (n) => (n.startsWith("Site") ? "3" : LATE.test(n) ? "2" : "1") === part } : null;
 async function check(name, fn) {
-  if (only && !only.test(name)) return;
+  if (only && !ALWAYS.test(name) && !only.test(name)) return;
   const t0 = Date.now(); let timer;
   try { const note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error("timed out after 60 s")), 60000); })]); results.push({ name, ok: true }); console.log(`✔ ${name}${note ? ` — ${note}` : ""} (${Date.now() - t0} ms)`); }
   catch (e) { results.push({ name, ok: false }); console.log(`✖ ${name}\n    ${e.message}`); }
@@ -41,7 +45,7 @@ async function check(name, fn) {
 const assert = (c, msg) => { if (!c) throw new Error(msg); };
 
 const srv = await serve();
-const base = `http://127.0.0.1:${srv.address().port}/`;
+const site = `http://127.0.0.1:${srv.address().port}/`, base = site + "studio/";
 await mkdir(join(ROOT, "test-results"), { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true,
   args: ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"] });
@@ -1201,6 +1205,77 @@ await check("Export: the dialog saves a file in each format", async () => {
     await page.click("#ex-cancel");
   }
   return got.join(", ");
+});
+
+// ---- Site and looks (Phase 7) ----
+await check("Site: every bundled look draws, and none looks like the untouched picture", async () => {
+  const r = await page.evaluate(async () => {
+    const g = window.__gl, { LOOKS } = await import("/app/looks.js"); g.freeze(true); g.engine.setView({ crtScale: 2 });
+    const out = []; await g.setPattern("party");
+    for (const l of LOOKS) {
+      g.pickLook(l.id); g.setPlaying(false); g.seek((l.frame ?? 24) / 30); g.engine.frame = l.frame ?? 24;
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      const a = await g.engine.readPixels("final", 160), b = await g.engine.readPixels("orig", 160);
+      let e = 0; for (let i = 0; i < a.data.length; i++) e += Math.abs(a.data[i] - b.data[i]);
+      out.push([l.id, a.width === b.width && a.height === b.height ? e / a.data.length : -1]);
+    }
+    return { out, gpu: g.engine.errors };
+  });
+  const dull = r.out.filter(([, d]) => d >= 0 && d < 2);
+  assert(!dull.length, `barely change the picture: ${dull}`); assert(!r.gpu.length, r.gpu.join());
+  return `${r.out.length} looks; the mildest moves pixels by ${Math.min(...r.out.map((x) => x[1]).filter((d) => d >= 0)).toFixed(1)}/255 on average`;
+});
+
+await check("Site: the looks panel applies a look and its keys, and keeps the crop", async () => {
+  await page.evaluate(async () => { const g = window.__gl, L = await import("/app/look.js"); g.setTimeline(null); g.setLook(L.setParam(L.defaultLook(), "crop", "zoom", 1.5)); g.freeze(false); g.engine.setView({ crtScale: null }); });
+  await page.click("#btn-looks");
+  const shape = await page.evaluate(() => { const b = document.querySelector("#looks img").getBoundingClientRect(); return b.width / b.height; });
+  assert(Math.abs(shape - 4 / 3) < 0.02, `thumbnails are ${shape.toFixed(2)}:1`);
+  await page.click('#looks [data-look="losing-the-station"]');
+  const r = await page.evaluate(() => ({ keys: window.__gl.timeline.keys.length, on: window.__gl.timeline.on, zoom: window.__gl.look.crop.zoom, pressed: document.querySelectorAll('#looks [aria-pressed="true"]').length }));
+  assert(r.keys === 3 && r.on && r.zoom === 1.5 && r.pressed === 1, JSON.stringify(r));
+  await page.click('#looks [data-look="arcade"]');
+  assert(await page.evaluate(() => !window.__gl.timeline.on && window.__gl.look.crt.bloom === 0.55 && document.getElementById("tl-track").hidden), "the next look left the timeline behind");
+  await page.keyboard.press("Escape");
+  assert(await page.evaluate(() => !document.getElementById("looks").matches(":popover-open")), "Escape did not close the panel");
+});
+
+await check("Site: modules, styles and the GIF worker load by version only", async () => {
+  const p = await browser.newPage(), seen = [];
+  p.on("request", (q) => { const u = new URL(q.url()); if (/^\/(app|vendor)\//.test(u.pathname)) seen.push(u.pathname + u.search); });
+  await p.goto(base); await p.waitForFunction(() => window.__gl?.engine);
+  await p.evaluate(async () => { const g = window.__gl, X = await import("/app/export.js"); await X.loadMediabunny(); await X.exportGif({ ...g.exportSettings(), end: 0.1 }); });
+  await p.close();
+  const bare = seen.filter((u) => !/\?v=\w{8}$/.test(u)), twice = seen.filter((u, i) => seen.some((v, j) => j < i && v !== u && v.split("?")[0] === u.split("?")[0] && !/gif\.js/.test(u)));
+  assert(!bare.length, `without a version: ${bare}`); assert(!twice.length, `two versions of ${twice}`);
+  assert(seen.some((u) => u.includes("gif-worker")) && seen.some((u) => u.includes("mediabunny")), "the test did not reach the worker and the muxer");
+  return `${seen.length} files`;
+});
+
+await check("Site: the home page plays looks, opens them in the app, and forwards old links", async () => {
+  const p = await browser.newPage({ viewport: { width: 1280, height: 860 } }), errs = [];
+  p.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); }); p.on("pageerror", (e) => errs.push(e.message));
+  await p.goto(site); await p.waitForFunction(() => window.__site?.engine);
+  const n = await p.locator(".cards li").count(), first = await p.evaluate(() => window.__site.look);
+  const r0 = await p.evaluate(() => window.__site.engine.rendered); await p.waitForTimeout(400);
+  assert(await p.evaluate(() => window.__site.engine.rendered) > r0 + 5, "the set is not playing");
+  await p.click("#hold"); const r1 = await p.evaluate(() => window.__site.engine.rendered); await p.waitForTimeout(200);
+  assert(await p.evaluate(() => window.__site.engine.rendered) <= r1 + 1, "Stop did not stop it");
+  await p.click("#next"); assert(await p.evaluate(() => window.__site.look) !== first, "Next did nothing");
+  for (const t of ["a", "b", "c"]) for (const [w, h] of [[1280, 860], [390, 844]]) {
+    await p.setViewportSize({ width: w, height: h }); await p.click(`.themes [data-pick=${t}]`);
+    const over = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert(over <= 0, `theme ${t} at ${w} px overflows by ${over}`);
+    await p.evaluate(async () => { for (const i of document.images) { i.loading = "eager"; await i.decode().catch(() => {}); } });
+    await p.screenshot({ path: join(ROOT, "test-results", `home-${t}-${w}.png`), fullPage: true });
+  }
+  await p.setViewportSize({ width: 1280, height: 860 });
+  await p.click('.cards a[href*="look=arcade"]'); await p.waitForFunction(() => window.__gl?.engine && window.__gl.source);
+  await p.waitForTimeout(100);
+  const o = await p.evaluate(() => [window.__gl.look.crt.bloom, window.__gl.source.pattern]); assert(o[0] === 0.55 && o[1] === "sprite", `opened ${o}`);
+  const old = p.url().replace("/studio/", "/"); await p.goto("about:blank"); await p.goto(old); await p.waitForFunction(() => window.__gl?.engine && window.__gl.source);
+  assert(p.url().includes("/studio/") && await p.evaluate(() => window.__gl.look.crt.bloom) === 0.55, `an old link led to ${p.url()}`);
+  await p.close(); assert(!errs.length, errs.join(" | "));
+  return `${n} cards; three themes at 1280 and 390 px without overflow`;
 });
 
 await check("no console errors during the run", async () => assert(errors.length === 0, errors.join(" | ")));

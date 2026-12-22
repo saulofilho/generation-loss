@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "serve": "python3 -m http.server 9023 --directory docs",
+    "build": "node tools/stamp.mjs",
+    "looks": "node tools/render-looks.mjs && npm run build",
     "test": "node --test test/unit/",
     "test:gpu": "node test/gpu/run.js",
     "test:all": "npm test && npm run test:gpu"

@@ -120,7 +120,8 @@ test("hash carries theme and look", () => {
   const p = parseHash(h);
   assert.equal(p.theme, "b");
   assert.ok(looksEqual(p.look, l));
-  assert.deepEqual(parseHash("#t=z"), { theme: null, look: null, timeline: null });
+  assert.deepEqual(parseHash("#t=z"), { theme: null, look: null, timeline: null, bundled: null, scene: null });
+  assert.deepEqual(parseHash("#look=arcade&scene=sprite").bundled, "arcade");
   assert.equal(buildHash("a", defaultLook()), "#t=a");
 });
 

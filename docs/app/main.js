@@ -4,7 +4,9 @@ import { Engine, GpuUnavailable } from "./engine.js";
 import { stageById } from "./schema.js";
 import { defaultLook, isIdle, normalizeLook, setParam, toPreset, fromPreset, parseHash, buildHash } from "./look.js";
 import { fromFile, fromCamera, fromPattern, fromVideoUrl } from "./sources.js";
-import { buildStages, syncStages, buildChain, buildShelf, fillPatternSelect } from "./ui.js";
+import { buildStages, syncStages, buildChain, buildShelf, buildLooks, fillPatternSelect } from "./ui.js";
+import { LOOKS, openLook } from "./looks.js";
+import { PATTERNS } from "./patterns.js";
 import { FPS, animates, cleanLength, emptyTimeline, keyIndexAt, lookAt, moveKey, normalizeTimeline, packTimeline, removeKey, setEase, setKey } from "./timeline.js";
 import { describe, estimateGif, exportGif, exportMp4, exportPng, pngBlob } from "./export.js";
 import { drawWaveform, drawVectorscope } from "./scopes.js";
@@ -78,6 +80,16 @@ function applyDoc(look, timeline, opts) {
   state.tl = normalizeTimeline(timeline); state.editT = null;
   syncTimeline();
   applyLook(animated() ? lookAt(state.tl, state.t) : look, opts);
+}
+
+// A bundled look replaces everything but the crop.
+function pickLook(id) {
+  const l = openLook(id, state.look);
+  if (!l) return false;
+  applyDoc(l.look, l.timeline);
+  if (state.tl.on && engine && state.source) { seek(0); setPlaying(true); }
+  for (const b of document.querySelectorAll("#looks button")) b.setAttribute("aria-pressed", String(b.dataset.look === id));
+  return true;
 }
 
 const packed = () => (state.tl.keys.length ? packTimeline(state.tl) : null);
@@ -494,6 +506,8 @@ function wire() {
   buildStages($("stages"), onParam);
   buildShelf($("shelf"), (id) => useSource(Promise.resolve(fromPattern(id))));
   fillPatternSelect($("pattern"));
+  buildLooks($("looks"), (id) => { pickLook(id); toast(LOOKS.find((l) => l.id === id).note); });
+  $("looks").addEventListener("beforetoggle", () => $("looks").style.setProperty("--looks-top", `${document.querySelector(".tb").getBoundingClientRect().bottom}px`));
 
   for (const b of document.querySelectorAll(".themes button")) b.addEventListener("click", () => setTheme(b.dataset.pick));
   $("btn-open").addEventListener("click", () => $("file").click());
@@ -523,6 +537,7 @@ function wire() {
   addEventListener("hashchange", () => {
     const h = parseHash(location.hash);
     if (h.theme && h.theme !== state.theme) setTheme(h.theme);
+    if (h.bundled && pickLook(h.bundled)) return;
     if (h.look || h.timeline) applyDoc(h.look || defaultLook(), h.timeline, { hash: false });
   });
 }
@@ -550,7 +565,8 @@ async function start() {
   state.tl = normalizeTimeline(fromHash.timeline);
   applyLook(animates(state.tl) ? state.tl.keys[0].look : fromHash.look || defaultLook());
   await document.fonts.ready;
-  await useSource(Promise.resolve(fromPattern("card")));
+  await useSource(Promise.resolve(fromPattern(Object.hasOwn(PATTERNS, fromHash.scene ?? "") ? fromHash.scene : "party")));
+  if (fromHash.bundled && !pickLook(fromHash.bundled)) toast("That link names a look this app does not have; starting from the defaults.");
   requestAnimationFrame(tick);
 
   // Test hook (used by test/gpu): a small surface over the app state.
@@ -567,7 +583,7 @@ async function start() {
     get timeline() { return state.tl; },
     get time() { return state.t; },
     setTimeline: (tl) => { state.tl = normalizeTimeline(tl); syncTimeline(); updateHash(); state.dirty = true; },
-    seek, setPlaying, exportSettings, withExport,
+    pickLook, seek, setPlaying, exportSettings, withExport,
     renderNow: () => { engine.render(); },
     // Stops the still clock: tests set engine.frame themselves.
     freeze: (on = true) => { stillClock.frozen = on; },

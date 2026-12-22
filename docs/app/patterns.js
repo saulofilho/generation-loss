@@ -2,6 +2,8 @@
 // (bandwidth, identity, crawl), so they draw exact pixel values: the stripes
 // and ramps write ImageData directly, without anti-aliasing.
 
+import { party, street } from "./scenes.js";
+
 const TAU = Math.PI * 2;
 export const PATTERN_W = 640, PATTERN_H = 480;
 
@@ -151,6 +153,8 @@ function sprite(c, w, h) {
 }
 
 export const PATTERNS = {
+  party: { label: "Party", draw: party },
+  street: { label: "Night street", draw: street },
   card: { label: "Test card", draw: card },
   sprite: { label: "Sprite", draw: sprite },
   bars: { label: "Colour bars", draw: bars },

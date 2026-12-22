@@ -373,6 +373,26 @@ the preview, scaling and export-size questions early.
 - Bug the tests caught: the engine refused decoded frames (they have no
   `readyState`) and a video export repeated the preview's last picture.
 
+### Phase 7 notes (done)
+
+- **The app moved to `docs/studio/`**; the home page is `docs/index.html`.
+  Old share links (`#…l=` or `#…k=`) are forwarded to `studio/`.
+- **Looks** (`docs/app/looks.js`): 30, as differences from the defaults, in
+  five groups; three move with the timeline. A look keeps the visitor's crop.
+  `#look=<id>&scene=<pattern>` opens one. Thumbnails come from the app's own
+  engine (`tools/render-looks.mjs`).
+- **Scenes** (`docs/app/scenes.js`): a birthday party and a street at night,
+  drawn in code. Test patterns measure; scenes show what the gear does to a
+  picture. The party is now what the app opens with.
+- **Versions** (`tools/stamp.mjs`): an import map gives each module
+  `?v=<hash>`; styles and entry modules carry it too. Workers do not see
+  import maps, so the GIF worker passes on the version of `export.js`, which
+  also covers `gif.js` and `gif-worker.js`. Stale stamps fail `npm test`.
+- **Home page**: the real engine plays eight looks. Without WebGPU, or with
+  reduced motion, it shows the stills.
+- Still open: only Chrome on a Mac was tested, and `docs/sources.md` is not
+  written.
+
 ## Licensing and credits
 
 - Written from scratch. NTSCRT (MIT), ntsc-rs and librashader (MPL-2.0) are

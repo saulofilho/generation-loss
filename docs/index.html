@@ -2,152 +2,141 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+// Share links made before the app moved to studio/ still open the app.
+if (/[#&][lk]=/.test(location.hash)) location.replace("studio/" + location.hash);
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GENERATION LOSS</title>
-<meta name="description" content="Run pictures and video through simulated video gear: camera and codec, NTSC signal, VHS tape, TV and CRT. In the browser, nothing uploaded.">
+<title>GENERATION LOSS: run video through bad equipment</title>
+<meta name="description" content="Simulated video gear in the browser: a cheap camera and its codec, an NTSC signal, a worn VHS tape, a badly tuned TV and a CRT. 30 looks, MP4 and GIF export, nothing uploaded.">
+<meta property="og:title" content="GENERATION LOSS">
+<meta property="og:description" content="Run pictures and video through simulated bad equipment, in the browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://saulofilho.github.io/generation-loss/">
+<meta property="og:image" content="https://saulofilho.github.io/generation-loss/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Narrow:wght@500;700&family=Courier+Prime:wght@400;700&family=IBM+Plex+Mono:wght@400;600&family=Inter+Tight:wght@400;600;800&family=Permanent+Marker&display=swap" rel="stylesheet">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="app/app.css">
+<link rel="stylesheet" href="app/app.css?v=d63d210f">
+<link rel="stylesheet" href="app/site.css?v=33c788e9">
+<!-- BUILD:importmap -->
+<script type="importmap">{"imports":{"./app/digital.js":"./app/digital.js?v=5e695bd8","./app/engine.js":"./app/engine.js?v=4b98c510","./app/export.js":"./app/export.js?v=d6cd38b1","./app/geometry.js":"./app/geometry.js?v=dbdfb3e3","./app/gif-worker.js":"./app/gif-worker.js?v=e6168084","./app/gif.js":"./app/gif.js?v=a9fd65c7","./app/look.js":"./app/look.js?v=6c5300c3","./app/looks.js":"./app/looks.js?v=58dd3a9d","./app/main.js":"./app/main.js?v=6fc6f9f6","./app/ntsc.js":"./app/ntsc.js?v=27eb41ff","./app/patterns.js":"./app/patterns.js?v=8826c9fd","./app/scenes.js":"./app/scenes.js?v=819e0780","./app/schema.js":"./app/schema.js?v=d05235cc","./app/scopes.js":"./app/scopes.js?v=f2b639b8","./app/site.js":"./app/site.js?v=f5a3db82","./app/sources.js":"./app/sources.js?v=a3039fff","./app/timeline.js":"./app/timeline.js?v=68381d87","./app/tv.js":"./app/tv.js?v=632503e4","./app/ui.js":"./app/ui.js?v=44b4a7f0","./app/vcr.js":"./app/vcr.js?v=4e9b247c","./vendor/mediabunny/mediabunny.min.js":"./vendor/mediabunny/mediabunny.min.js?v=e3792bdb"}}</script>
+<!-- /BUILD:importmap -->
 </head>
-<body data-theme="c">
-<div class="app" id="app">
-  <header class="tb">
-    <div class="brand">
-      <span class="scr t-a" aria-hidden="true"></span>
-      <h1><span class="t-a">GEN·LOSS<small>SIGNAL BENCH</small></span><span class="t-b">GEN LOSS <em>VIDEO</em></span><span class="t-c">GENERATION LOSS</span></h1>
-      <span class="tag t-b">OPEN 7 DAYS · 10 AM TO MIDNIGHT</span>
-      <span class="tag t-c">SERVICE MANUAL · SECTION 3 · SIGNAL PATH</span>
-    </div>
-    <div class="tools">
-      <button type="button" id="btn-open">Open</button>
-      <input type="file" id="file" accept="image/*,video/*,.mov,.mkv" hidden>
-      <button type="button" id="btn-camera">Camera</button>
-      <select id="pattern" aria-label="Test pattern"><option value="">Test pattern</option></select>
-      <details class="menu" id="preset-menu">
-        <summary>Preset</summary>
-        <div class="menu-body">
-          <button type="button" data-act="save">Save preset…</button>
-          <button type="button" data-act="load">Load preset…</button>
-          <button type="button" data-act="share">Copy share link</button>
-          <button type="button" data-act="reset">Reset everything</button>
-        </div>
-      </details>
-      <input type="file" id="preset-file" accept=".json,application/json" hidden>
-      <button type="button" id="btn-compare" aria-pressed="false" title="Split the view: the chain on the left, the original on the right">Compare</button>
-      <button type="button" id="btn-integer" aria-pressed="false" title="Whole screen pixels per scanline: perfectly even lines, smaller picture">Integer</button>
-      <button type="button" id="btn-animate" aria-pressed="false" title="Open the timeline: pin looks to moments">Animate</button>
-      <button type="button" id="btn-export" class="primary" title="Save a PNG, a GIF or an MP4">Export</button>
-    </div>
-    <div class="themes" role="radiogroup" aria-label="Theme">
-      <button type="button" role="radio" data-pick="a" aria-checked="false" title="Signal bench: rack gear and live scopes">A · Bench</button>
-      <button type="button" role="radio" data-pick="b" aria-checked="false" title="Late fee: a neighbourhood video store">B · Store</button>
-      <button type="button" role="radio" data-pick="c" aria-checked="false" title="Service manual: paper, diagrams, parts list">C · Manual</button>
-    </div>
-    <span class="scr t-a" aria-hidden="true"></span>
-  </header>
-
-  <main class="pv">
-    <div class="pv-frame">
-      <div class="well" id="well">
-        <canvas id="view" aria-label="Preview"></canvas>
-        <div class="drop" aria-hidden="true"><span>Drop an image or a video</span></div>
-      </div>
-      <div class="sleeve-foot t-b" aria-hidden="true"><span class="sleeve-title">GENERATION LOSS</span><span class="rating">R</span></div>
-      <div class="price t-b" aria-hidden="true">$2.99<small>3 NIGHTS</small></div>
-    </div>
-    <div class="pv-cap" id="caption" aria-live="polite"></div>
-    <div class="transport" id="transport" hidden>
-      <button type="button" id="play" aria-pressed="false">Play</button>
-      <input type="range" id="scrub" min="0" max="1" step="any" value="0" aria-label="Position">
-      <span class="counter" id="time">0:00.00</span>
-    </div>
-  </main>
-
-  <aside class="sb" aria-label="Signal chain">
-    <div class="decor t-a scopes">
-      <figure><canvas id="wfm" width="360" height="180"></canvas><figcaption>WFM · LUMA · IRE</figcaption></figure>
-      <figure><canvas id="vec" width="180" height="180"></canvas><figcaption>VECTOR</figcaption></figure>
-    </div>
-    <div class="decor t-b">
-      <h2 class="shelf-h">TAPES</h2>
-      <div class="shelf" id="shelf"></div>
-    </div>
-    <div class="decor t-c">
-      <h2 class="fig">FIG. 3-3 · SIGNAL PATH</h2>
-      <ol class="chain" id="chain"></ol>
-    </div>
-    <div id="stages"></div>
-    <p class="rewind t-b">PLEASE REWIND</p>
-  </aside>
-
-  <footer class="tl">
-    <div class="tl-track" id="tl-track" hidden>
-      <div class="tl-keys" id="tl-keys" role="group" aria-label="Keys"></div>
-      <input type="range" id="tl-scrub" min="0" max="1" step="any" value="0" aria-label="Playhead">
-    </div>
-    <div class="tl-bar">
-      <span class="tl-note" id="tl-note">Press Animate to pin looks to moments.</span>
-      <div class="tl-tools" id="tl-tools" hidden>
-        <button type="button" id="tl-play" aria-pressed="true">Pause</button>
-        <span class="counter" id="tl-time">0:00.00</span>
-        <button type="button" id="tl-key" title="Pin the look at the playhead, or remove the key that is there">Add key</button>
-        <label>Ease <select id="tl-ease" title="How the look travels from this key to the next">
-          <option value="linear">Linear</option><option value="in">In</option><option value="out">Out</option><option value="in-out">In-out</option><option value="hold">Hold</option></select></label>
-        <label>Length <input type="text" inputmode="decimal" id="tl-length" class="num"> s</label>
-        <button type="button" id="tl-clear">Clear</button>
-      </div>
-      <span class="status" id="status"></span>
-    </div>
-  </footer>
-</div>
-
-<dialog class="export" id="export" aria-labelledby="export-h">
-  <form id="export-form" method="dialog">
-    <h2 id="export-h">Export</h2>
-    <fieldset class="kinds" id="ex-kinds">
-      <legend>File</legend>
-      <label><input type="radio" name="kind" value="mp4"><span>MP4 video</span></label>
-      <label><input type="radio" name="kind" value="gif"><span>GIF</span></label>
-      <label><input type="radio" name="kind" value="png"><span>PNG frame</span></label>
-      <label><input type="radio" name="kind" value="view"><span>PNG of the view</span></label>
-    </fieldset>
-    <fieldset class="opts" id="ex-opts">
-      <legend>Settings</legend>
-      <label data-for="mp4 gif">Start <span><input class="num" type="text" inputmode="decimal" id="ex-start"> s</span></label>
-      <label data-for="mp4 gif">End <span><input class="num" type="text" inputmode="decimal" id="ex-end"> s</span></label>
-      <label data-for="mp4 gif png">Export scale <span><input class="num" type="number" min="2" max="8" step="1" id="ex-scale"> ×</span></label>
-      <label data-for="mp4">Quality <select id="ex-quality"><option value="small">Small file</option><option value="good" selected>Good</option><option value="high">High</option></select></label>
-      <label data-for="mp4">Times to play <input class="num" type="number" min="1" max="20" step="1" value="1" id="ex-loops"></label>
-      <label data-for="mp4" id="ex-audio-row">Keep the sound <input type="checkbox" id="ex-audio" checked></label>
-      <label data-for="gif">Width <span><input class="num" type="number" min="16" max="1280" step="1" value="480" id="ex-width"> px</span></label>
-      <label data-for="gif">Frames per second <select id="ex-fps"><option>10</option><option selected>15</option><option>30</option></select></label>
-      <label data-for="gif">Dither <select id="ex-dither"><option value="ordered">Ordered</option><option value="diffusion">Diffusion</option><option value="none">None</option></select></label>
-      <label data-for="gif">Loops, 0 = forever <input class="num" type="number" min="0" max="100" step="1" value="0" id="ex-gifloops"></label>
-    </fieldset>
-    <p class="ex-info" id="ex-info" aria-live="polite"></p>
-    <progress id="ex-progress" max="1" value="0" hidden></progress>
-    <div class="ex-act">
-      <button type="button" id="ex-estimate">Estimate size</button>
-      <button type="button" id="ex-cancel">Close</button>
-      <button type="submit" id="ex-go" class="go">Export</button>
-    </div>
-  </form>
-</dialog>
-
-<div class="toast" id="toast" role="status" hidden></div>
-
-<div class="nogpu" id="nogpu" hidden>
-  <div>
-    <h2>WebGPU needed</h2>
-    <p id="nogpu-msg"></p>
-    <p>GENERATION LOSS runs its simulation on the graphics card through WebGPU: Chrome or Edge 113+, Safari 26+,
-      or Firefox 141+. Your pictures never leave your computer.</p>
-    <p><a href="moodboard/">See the mood board</a></p>
+<body class="site" data-theme="c">
+<header class="tb">
+  <div class="brand">
+    <p class="logo"><span class="t-a">GEN·LOSS<small>SIGNAL BENCH</small></span><span class="t-b">GEN LOSS <em>VIDEO</em></span><span class="t-c">GENERATION LOSS</span></p>
   </div>
-</div>
+  <div class="themes" role="radiogroup" aria-label="Theme">
+    <button type="button" role="radio" data-pick="a" aria-checked="false">A · Bench</button>
+    <button type="button" role="radio" data-pick="b" aria-checked="false">B · Store</button>
+    <button type="button" role="radio" data-pick="c" aria-checked="true">C · Manual</button>
+  </div>
+</header>
 
-<script type="module" src="app/main.js"></script>
+<main>
+  <section class="hero">
+    <div class="pitch">
+      <h1>Run it through bad equipment.</h1>
+      <p>GENERATION LOSS simulates the gear video used to pass through: a cheap camera, one wire for brightness and colour, a tired tape, a loose antenna, a curved tube. Open a picture, a video or your webcam and choose what goes wrong.</p>
+      <p class="cta"><a class="go" href="studio/">Open the app</a><a href="#looks">See the 30 looks</a></p>
+      <p class="small">Free, in the browser. Your pictures never leave your computer.</p>
+    </div>
+    <figure class="set">
+      <div class="screen">
+        <img id="still" src="looks/friday-rental.webp" alt="A street at night, played from a worn VHS tape" width="640" height="480">
+        <canvas id="live" width="960" height="720" hidden aria-hidden="true"></canvas>
+      </div>
+      <figcaption>
+        <span class="now"><b id="look-name">Friday rental</b> <span id="look-note">SP, played two hundred times.</span></span>
+        <span class="dial"><button type="button" id="prev" aria-label="Previous look">←</button><button type="button" id="hold" aria-pressed="false" hidden>Stop</button><button type="button" id="next" aria-label="Next look">→</button><a id="look-open" href="studio/#look=friday-rental&amp;scene=street">Open this look</a></span>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section class="path">
+    <h2>The signal path</h2>
+    <p class="lead">Nothing is drawn on top of the picture. Each stage does what the real gear did to the signal, and hands the damage to the next one.</p>
+    <ol>
+      <li><b>Camera and codec</b><span>A sensor behind a colour mosaic, grain in the dark, blocks, lost packets, dropped keyframes.</span></li>
+      <li><b>NTSC signal</b><span>Colour rides on the brightness at 3.58 MHz and never quite comes off: bleed, rainbows, crawling dots.</span></li>
+      <li><b>VHS tape and deck</b><span>Creases, mold and scratches sit at a spot on the tape, so they come back each time it passes.</span></li>
+      <li><b>TV set</b><span>Snow, ghosts, tuning, and two hold knobs that let the picture roll and tear.</span></li>
+      <li><b>CRT</b><span>A beam that swells where it is bright, a phosphor mask, glow, curved glass.</span></li>
+    </ol>
+  </section>
+
+  <section class="gallery" id="looks">
+    <h2>30 looks to start from</h2>
+    <p class="lead">Every thumbnail was drawn by the app. Open one, then turn any knob.</p>
+<!-- BUILD:looks -->
+<h3>Off the air</h3>
+<ul class="cards">
+<li><a href="studio/#look=good-reception&amp;scene=party"><img src="looks/good-reception.webp?v=b38317c4" alt="" width="640" height="480" loading="lazy"><b>Good reception</b><span>A strong station on a good set.</span></a></li>
+<li><a href="studio/#look=rabbit-ears&amp;scene=party"><img src="looks/rabbit-ears.webp?v=89f26926" alt="" width="640" height="480" loading="lazy"><b>Rabbit ears</b><span>Snow, and a ghost from the building opposite.</span></a></li>
+<li><a href="studio/#look=last-channel&amp;scene=party"><img src="looks/last-channel.webp?v=1bfceb4d" alt="" width="640" height="480" loading="lazy"><b>Last channel on the dial</b><span>Too weak to hold its colour.</span></a></li>
+<li><a href="studio/#look=two-stations&amp;scene=party"><img src="looks/two-stations.webp?v=43daed70" alt="" width="640" height="480" loading="lazy"><b>Between two stations</b><span>Tuned to neither: ringing, sound bars, stripes.</span></a></li>
+<li><a href="studio/#look=kitchen-portable&amp;scene=party"><img src="looks/kitchen-portable.webp?v=2992091c" alt="" width="640" height="480" loading="lazy"><b>Kitchen portable</b><span>Small, round, black and white.</span></a></li>
+</ul>
+<h3>On tape</h3>
+<ul class="cards">
+<li><a href="studio/#look=friday-rental&amp;scene=street"><img src="looks/friday-rental.webp?v=a3c6fbbc" alt="" width="640" height="480" loading="lazy"><b>Friday rental</b><span>SP, played two hundred times.</span></a></li>
+<li><a href="studio/#look=six-hours&amp;scene=party"><img src="looks/six-hours.webp?v=c4f64905" alt="" width="640" height="480" loading="lazy"><b>Six hours on one tape</b><span>EP: soft, noisy, everything fits.</span></a></li>
+<li><a href="studio/#look=third-copy&amp;scene=party"><img src="looks/third-copy.webp?v=9c3cb7b7" alt="" width="640" height="480" loading="lazy"><b>Copy of a copy of a copy</b><span>Three generations from the original.</span></a></li>
+<li><a href="studio/#look=garage-tape&amp;scene=party"><img src="looks/garage-tape.webp?v=265cd612" alt="" width="640" height="480" loading="lazy"><b>Found in the garage</b><span>Mold, creases, no compensator.</span></a></li>
+<li><a href="studio/#look=adjust-tracking&amp;scene=street"><img src="looks/adjust-tracking.webp?v=cb757ed0" alt="" width="640" height="480" loading="lazy"><b>Adjust your tracking</b><span>Recorded on somebody else's machine.</span></a></li>
+<li><a href="studio/#look=school-tape&amp;scene=street"><img src="looks/school-tape.webp?v=ce5f9a59" alt="" width="640" height="480" loading="lazy"><b>Wheeled in on a cart</b><span>The school's deck, the school's set.</span></a></li>
+</ul>
+<h3>Cameras and codecs</h3>
+<ul class="cards">
+<li><a href="studio/#look=camcorder-94&amp;scene=party"><img src="looks/camcorder-94.webp?v=b2864c91" alt="" width="640" height="480" loading="lazy"><b>Camcorder, 1994</b><span>One chip, shaky hands, straight to VHS.</span></a></li>
+<li><a href="studio/#look=minidv&amp;scene=street"><img src="looks/minidv.webp?v=d5b1fc59" alt="" width="640" height="480" loading="lazy"><b>MiniDV holiday</b><span>Digital at last: 4:1:1 and a CCD streak.</span></a></li>
+<li><a href="studio/#look=webcam-2005&amp;scene=party"><img src="looks/webcam-2005.webp?v=aca32995" alt="" width="640" height="480" loading="lazy"><b>Webcam, 2005</b><span>320 across, by the light of the monitor.</span></a></li>
+<li><a href="studio/#look=buffering-98&amp;scene=street"><img src="looks/buffering-98.webp?v=8e20ff49" alt="" width="640" height="480" loading="lazy"><b>Buffering, 1998</b><span>The size of a stamp, forty kilobits.</span></a></li>
+<li><a href="studio/#look=bad-connection&amp;scene=party"><img src="looks/bad-connection.webp?v=1034911d" alt="" width="640" height="480" loading="lazy"><b>Bad connection</b><span>Lost packets. Can you hear me?</span></a></li>
+<li><a href="studio/#look=reposted&amp;scene=party"><img src="looks/reposted.webp?v=fb778e83" alt="" width="640" height="480" loading="lazy"><b>Reposted ten times</b><span>Saved, uploaded, saved, uploaded.</span></a></li>
+<li><a href="studio/#look=car-park&amp;scene=street"><img src="looks/car-park.webp?v=7ba2804c" alt="" width="640" height="480" loading="lazy"><b>Car park, camera 3</b><span>Security tape, reused every week.</span></a></li>
+</ul>
+<h3>Plugged straight in</h3>
+<ul class="cards">
+<li><a href="studio/#look=console&amp;scene=sprite"><img src="looks/console.webp?v=d24b7ab6" alt="" width="640" height="480" loading="lazy"><b>Console on the family set</b><span>256 pixels through a composite lead.</span></a></li>
+<li><a href="studio/#look=arcade&amp;scene=sprite"><img src="looks/arcade.webp?v=dbd20149" alt="" width="640" height="480" loading="lazy"><b>Arcade tube</b><span>RGB, no composite, driven hard.</span></a></li>
+<li><a href="studio/#look=studio-monitor&amp;scene=street"><img src="looks/studio-monitor.webp?v=658e7f2f" alt="" width="640" height="480" loading="lazy"><b>Studio monitor</b><span>Flat, sharp, dark between the lines.</span></a></li>
+<li><a href="studio/#look=cd-rom&amp;scene=party"><img src="looks/cd-rom.webp?v=5e421ea4" alt="" width="640" height="480" loading="lazy"><b>CD-ROM encyclopedia</b><span>Two colours to a block, 160 across.</span></a></li>
+<li><a href="studio/#look=computer-lab&amp;scene=street"><img src="looks/computer-lab.webp?v=2a2f359d" alt="" width="640" height="480" loading="lazy"><b>Computer lab</b><span>A tired monitor with drifting beams.</span></a></li>
+</ul>
+<h3>Something is wrong</h3>
+<ul class="cards">
+<li><a href="studio/#look=vertical-hold&amp;scene=party"><img src="looks/vertical-hold.webp?v=793a5ed0" alt="" width="640" height="480" loading="lazy"><b>Vertical hold</b><span>It rolls until someone gets up.</span></a></li>
+<li><a href="studio/#look=horizontal-hold&amp;scene=party"><img src="looks/horizontal-hold.webp?v=d9bc4403" alt="" width="640" height="480" loading="lazy"><b>Horizontal hold</b><span>Torn into slanted bands.</span></a></li>
+<li><a href="studio/#look=clogged-head&amp;scene=street"><img src="looks/clogged-head.webp?v=91f65280" alt="" width="640" height="480" loading="lazy"><b>Clogged head</b><span>One head plays snow over the other.</span></a></li>
+<li><a href="studio/#look=dropped-keyframes&amp;scene=party"><img src="looks/dropped-keyframes.webp?v=379d4bf8" alt="" width="640" height="480" loading="lazy"><b>Dropped keyframes</b><span>Old pixels, new motion.</span></a></li>
+<li><a href="studio/#look=losing-the-station&amp;scene=street"><img src="looks/losing-the-station.webp?v=31d9b709" alt="" width="640" height="480" loading="lazy"><b>Losing the station</b><span>It was fine a moment ago.</span></a></li>
+<li><a href="studio/#look=tape-eaten&amp;scene=party"><img src="looks/tape-eaten.webp?v=3cf139be" alt="" width="640" height="480" loading="lazy"><b>The deck is eating it</b><span>Press stop. Press stop.</span></a></li>
+<li><a href="studio/#look=warming-up&amp;scene=party"><img src="looks/warming-up.webp?v=a74e1ac9" alt="" width="640" height="480" loading="lazy"><b>Warming up</b><span>Give the tube a few seconds.</span></a></li>
+</ul>
+<!-- /BUILD:looks -->
+  </section>
+
+  <section class="facts">
+    <h2>What you can do with it</h2>
+    <dl>
+      <div><dt>Bring your own</dt><dd>Images, MP4, MOV, WebM, or the webcam, live.</dd></div>
+      <div><dt>Animate</dt><dd>Pin whole looks to moments and let the set move between them.</dd></div>
+      <div><dt>Export</dt><dd>MP4 with the video's own sound, GIF or PNG. The file holds the frames you saw in the preview.</dd></div>
+      <div><dt>Share</dt><dd>A link carries the look and its keys. It never carries your picture.</dd></div>
+      <div><dt>What it needs</dt><dd>A browser with WebGPU. It was built and tested in Chrome on a Mac; other browsers may work but have not been checked.</dd></div>
+    </dl>
+    <p class="cta"><a class="go" href="studio/">Open the app</a></p>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>The code and its measurements are on <a href="https://github.com/saulofilho/generation-loss">GitHub</a>. The three themes began on the <a href="moodboard/">mood board</a>. Inspired by <a href="https://github.com/finnmckenty/NTSCRT">NTSCRT</a>, written from scratch.</p>
+</footer>
+<script type="module" src="app/site.js?v=f5a3db82"></script>
 </body>
 </html>

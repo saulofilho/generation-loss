@@ -136,7 +136,7 @@ export async function runClip({ engine, source, clip, look, timeline, start, end
 // ---- GIF ----
 export async function exportGif(o) {
   const { start, end, gif, onProgress = () => {}, signal } = o;
-  const worker = new Worker(new URL("./gif-worker.js", import.meta.url), { type: "module" });
+  const worker = new Worker(new URL("./gif-worker.js" + new URL(import.meta.url).search, import.meta.url), { type: "module" });
   let wake = null, fail = null, pending = 0, result = null;
   const settle = () => { const w = wake; wake = null; w?.(); };
   worker.onmessage = ({ data: m }) => {

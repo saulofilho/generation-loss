@@ -1,8 +1,10 @@
 // Collects frames (scaled as they arrive), then encodes the GIF.
-import { boxScale, encodeGif, gifSize } from "./gif.js";
+// A worker does not see the page's import map, so it passes its own version on.
+const lib = import("./gif.js" + self.location.search);
 let frames = [], size = null;
-onmessage = ({ data: m }) => {
+onmessage = async ({ data: m }) => {
   try {
+    const { boxScale, encodeGif, gifSize } = await lib;
     if (m.type === "frame") {
       size ??= gifSize(m.w, m.h, m.width);
       frames.push(boxScale(new Uint8Array(m.buf), m.w, m.h, size.w, size.h));

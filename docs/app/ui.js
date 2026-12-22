@@ -4,6 +4,7 @@
 
 import { STAGES, paramRef } from "./schema.js";
 import { PATTERNS } from "./patterns.js";
+import { GROUPS, LOOKS } from "./looks.js";
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -112,6 +113,13 @@ export function buildShelf(div, onPick) {
   div.replaceChildren(...Object.entries(PATTERNS).map(([id, p]) =>
     el("button", { type: "button", class: "spine", dataset: { pattern: id }, title: `Load the ${p.label.toLowerCase()}`,
       onclick: () => onPick(id) }, p.label.toUpperCase(), el("i", {}, "T-120"))));
+}
+
+// The bundled looks, by group, with thumbnails drawn by the engine itself.
+export function buildLooks(root, onPick) {
+  root.replaceChildren(...GROUPS.flatMap((g) => [el("h2", {}, g.name),
+    el("div", {}, LOOKS.filter((l) => l.group === g.id).map((l) => el("button", { type: "button", dataset: { look: l.id }, title: l.note, "aria-pressed": "false", onclick: () => onPick(l.id) },
+      el("img", { src: new URL(`../looks/${l.id}.webp`, import.meta.url).href, alt: "", width: 640, height: 480, loading: "lazy" }), l.name)))]));
 }
 
 export function fillPatternSelect(sel) {

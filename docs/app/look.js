@@ -147,11 +147,12 @@ export function decodeShare(s) {
 }
 
 // "#t=c&l=...&k=..." <-> { theme, look, timeline }. The timeline comes back as
-// raw JSON: normalizeTimeline (timeline.js) cleans it.
+// raw JSON: normalizeTimeline (timeline.js) cleans it. Links from the site
+// name a bundled look and a scene instead: "#look=friday-rental&scene=street".
 export function parseHash(hash) {
   const q = new URLSearchParams(String(hash || "").replace(/^#/, ""));
   const t = q.get("t");
-  return { theme: ["a", "b", "c"].includes(t) ? t : null, look: q.has("l") ? decodeShare(q.get("l")) : null, timeline: decodeRaw(q.get("k")) };
+  return { theme: ["a", "b", "c"].includes(t) ? t : null, look: q.has("l") ? decodeShare(q.get("l")) : null, timeline: decodeRaw(q.get("k")), bundled: q.get("look"), scene: q.get("scene") };
 }
 
 export function buildHash(theme, look, timeline = null) {

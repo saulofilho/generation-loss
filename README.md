@@ -1,12 +1,17 @@
 # GENERATION LOSS
 
+[![Six pictures run through GENERATION LOSS](docs/og.png)](https://saulofilho.github.io/generation-loss/)
+
+**[Site](https://saulofilho.github.io/generation-loss/) · [Open the app](https://saulofilho.github.io/generation-loss/studio/) · [Mood board](https://saulofilho.github.io/generation-loss/moodboard/)**
+
 Run pictures and video through **simulated video gear** in the browser: a
 digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 6 (timeline and export).** The app opens images, videos, the webcam and
-seven test patterns, crops them, and runs them through simulated gear:
+**Status: Phase 7 (site and looks).** Start from one of 30 bundled looks, or turn
+the knobs yourself. The app opens images, videos, the webcam, two scenes and
+seven test patterns of its own, crops them, and runs them through simulated gear:
 
 - **Digital camera and codec**: Bayer or 90s camcorder sensor, low-light
   grain, CCD smear; camera moves so stills have motion; DCT blocks with
@@ -36,10 +41,11 @@ videos. **Export** saves an MP4 (with the video's own sound), a GIF or a PNG,
 and the frames in the file are the frames of the preview.
 
 Stills run like a tape while the look moves. Three switchable themes:
-**A · Signal bench**, **B · Late fee** and **C · Service manual**. The simulation stages land phase by phase; see
-[PLAN.md](PLAN.md) and the [mood board](https://saulofilho.github.io/generation-loss/moodboard/).
+**A · Signal bench**, **B · Late fee** and **C · Service manual**. How each stage
+works, with its measurements, is in [PLAN.md](PLAN.md).
 
-Needs WebGPU: Chrome or Edge 113+, Safari 26+, Firefox 141+.
+Needs a browser with WebGPU. Built and tested in Chrome on a Mac; other
+browsers have not been checked.
 
 Everything runs in the page; media never leaves your computer.
 
@@ -49,8 +55,18 @@ Everything runs in the page; media never leaves your computer.
 python3 -m http.server 9023 --directory docs
 ```
 
-Then open http://localhost:9023/. There is no build step: the site is plain
-ES modules in `docs/`.
+Then open http://localhost:9023/ (the app is at `/studio/`). The site is plain
+ES modules in `docs/`, with nothing to compile. After changing a module, a
+stylesheet or a look, run:
+
+```sh
+npm run build     # writes the version of each file into the pages
+npm run looks     # redraws the look thumbnails (needs Chrome), then builds
+```
+
+Every module is loaded as `file.js?v=<hash of its content>` through an import
+map, so a browser never mixes modules of two deploys. `npm test` fails if the
+pages are stale.
 
 ## Tests
 
@@ -58,6 +74,7 @@ ES modules in `docs/`.
 npm install
 npm test          # schema, presets, share links, geometry, timeline, GIF (Node)
 npm run test:gpu  # the real page in headless Chrome with WebGPU
+                  # add -- --part=1, 2 or 3 to run the parts side by side
 ```
 
 The GPU tests need Google Chrome installed. They measure: with every knob
@@ -73,7 +90,10 @@ preview's, byte for byte. Screenshots of the three themes go to `test-results/`.
 ## Layout
 
 ```
-docs/index.html     the app
+docs/index.html     the home page (app/site.js, app/site.css)
+docs/studio/        the app
+docs/app/looks.js   the 30 bundled looks; docs/looks/ holds their thumbnails
+docs/app/scenes.js  the party and the night street, drawn in code
 docs/app/schema.js  every control, in signal order (single source of truth)
 docs/app/look.js    looks, presets, share links (pure, tested in Node)
 docs/app/engine.js  WebGPU: source -> crop -> stages -> screen, read-back
@@ -82,6 +102,7 @@ docs/app/export.js  PNG, GIF, MP4; gif.js is the GIF encoder
 docs/vendor/        mediabunny (MPL-2.0), reads and writes MP4
 docs/app/ui.js      sidebar built from the schema; app.css holds the themes
 docs/moodboard/     the mood board
+tools/              stamp.mjs (versions, gallery), render-looks.mjs
 test/               unit tests, GPU tests, a small video fixture
 ```
 
