@@ -5,7 +5,7 @@ digital camera and its codec, an NTSC composite signal, a VHS tape in a tired
 deck, a TV that glitches, and a CRT. Nothing is drawn on top: each stage
 simulates the gear, so the artifacts combine the way real ones did.
 
-**Status: Phase 5 (the camera).** The app opens images, videos, the webcam and
+**Status: Phase 6 (timeline and export).** The app opens images, videos, the webcam and
 seven test patterns, crops them, and runs them through simulated gear:
 
 - **Digital camera and codec**: Bayer or 90s camcorder sensor, low-light
@@ -31,6 +31,10 @@ seven test patterns, crops them, and runs them through simulated gear:
   and phosphor persistence. **Integer** snaps the scanlines to whole screen
   pixels.
 
+**Animate** pins whole looks to moments and moves between them, on stills and
+videos. **Export** saves an MP4 (with the video's own sound), a GIF or a PNG,
+and the frames in the file are the frames of the preview.
+
 Stills run like a tape while the look moves. Three switchable themes:
 **A · Signal bench**, **B · Late fee** and **C · Service manual**. The simulation stages land phase by phase; see
 [PLAN.md](PLAN.md) and the [mood board](https://saulofilho.github.io/generation-loss/moodboard/).
@@ -52,7 +56,7 @@ ES modules in `docs/`.
 
 ```sh
 npm install
-npm test          # schema, presets, share links, geometry (Node)
+npm test          # schema, presets, share links, geometry, timeline, GIF (Node)
 npm run test:gpu  # the real page in headless Chrome with WebGPU
 ```
 
@@ -62,8 +66,9 @@ whole number); chunky downscale equals the exact block average; smooth
 downscale keeps 0.5 MHz (95%) and removes 4.2 MHz (3%) of the multiburst;
 scanline gaps, and bloom filling them only on bright lines; the aperture
 grille's R, G, B columns; curvature, glow and persistence; integer scale;
-the same frame always rendering to the same pixels; share links; and a 30 fps
-video reaching the screen at full speed. Screenshots of the three themes go to `test-results/`.
+the same frame always rendering to the same pixels; share links; a 30 fps
+video reaching the screen at full speed; and exported frames against the
+preview's, byte for byte. Screenshots of the three themes go to `test-results/`.
 
 ## Layout
 
@@ -72,6 +77,9 @@ docs/index.html     the app
 docs/app/schema.js  every control, in signal order (single source of truth)
 docs/app/look.js    looks, presets, share links (pure, tested in Node)
 docs/app/engine.js  WebGPU: source -> crop -> stages -> screen, read-back
+docs/app/timeline.js keys, easings, interpolation (pure)
+docs/app/export.js  PNG, GIF, MP4; gif.js is the GIF encoder
+docs/vendor/        mediabunny (MPL-2.0), reads and writes MP4
 docs/app/ui.js      sidebar built from the schema; app.css holds the themes
 docs/moodboard/     the mood board
 test/               unit tests, GPU tests, a small video fixture

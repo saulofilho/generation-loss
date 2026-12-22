@@ -99,8 +99,9 @@ export function looksEqual(a, b) {
 
 // ---- presets (JSON files) ----
 
-export function toPreset(look, name = "") {
-  return { app: APP_TAG, version: SCHEMA_VERSION, name, look: diffFromDefault(look) };
+// timeline: packed (see timeline.js), or null when there are no keys
+export function toPreset(look, name = "", timeline = null) {
+  return { app: APP_TAG, version: SCHEMA_VERSION, name, look: diffFromDefault(look), ...(timeline ? { timeline } : {}) };
 }
 
 export function fromPreset(obj) {
@@ -125,6 +126,11 @@ function b64urlDecode(s) {
   return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }
 
+function decodeRaw(s) {
+  if (!s) return null;
+  try { return JSON.parse(b64urlDecode(s)); } catch { return null; }
+}
+
 export function encodeShare(look) {
   const diff = diffFromDefault(look);
   return Object.keys(diff).length ? b64urlEncode(JSON.stringify(diff)) : "";
@@ -140,17 +146,19 @@ export function decodeShare(s) {
   }
 }
 
-// "#t=c&l=..." <-> { theme, look }
+// "#t=c&l=...&k=..." <-> { theme, look, timeline }. The timeline comes back as
+// raw JSON: normalizeTimeline (timeline.js) cleans it.
 export function parseHash(hash) {
   const q = new URLSearchParams(String(hash || "").replace(/^#/, ""));
   const t = q.get("t");
-  return { theme: ["a", "b", "c"].includes(t) ? t : null, look: q.has("l") ? decodeShare(q.get("l")) : null };
+  return { theme: ["a", "b", "c"].includes(t) ? t : null, look: q.has("l") ? decodeShare(q.get("l")) : null, timeline: decodeRaw(q.get("k")) };
 }
 
-export function buildHash(theme, look) {
+export function buildHash(theme, look, timeline = null) {
   const q = new URLSearchParams();
   if (theme) q.set("t", theme);
   const l = encodeShare(look);
   if (l) q.set("l", l);
+  if (timeline) q.set("k", b64urlEncode(JSON.stringify(timeline)));
   return "#" + q.toString();
 }

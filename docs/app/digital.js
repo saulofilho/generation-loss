@@ -28,8 +28,8 @@
 //
 // Time: the codec is a chain from frame to frame. Rendering the frame after
 // the last one predicts from it; the same frame again shows the cached
-// result; anything else (a seek, a loop, a changed setting) starts a new
-// chain with a keyframe, as a player does after a seek. A still replays the
+// result; anything else (a seek, a loop, a setting changed on a paused
+// frame) starts a new chain with a keyframe, as a player does after a seek. A still replays the
 // frames it skipped (up to 4), so its chain does not depend on the speed of
 // the preview.
 
@@ -475,10 +475,12 @@ export class DigitalStage {
       d.queue.writeBuffer(this.downU, 0, new Float32Array([tex.width, tex.height, W, H, 1, 0.6, 0, 0]));
       e._dispatch(cp, e.pipes.down, [tex.createView(), input.createView(), { buffer: this.downU }], W, H);
     }
-    const key = JSON.stringify([v, W, H, tex.width, tex.height, sourceId]);
+    // The stream survives a knob turning (keyframed or by hand) as long as the
+    // pictures keep their size and the codec stays the same.
+    const key = JSON.stringify([v.codec, W, H, sourceId]), params = JSON.stringify(v);
     const st = this.state;
     let steps, restart = false;
-    if (st && st.key === key && frame === st.frame) { this.lastSteps = []; return st.out; }
+    if (st && st.key === key && frame === st.frame && params === st.params) { this.lastSteps = []; return st.out; }
     if (st && st.key === key && frame > st.frame && frame - st.frame <= MAX_REPLAY) {
       steps = still ? Array.from({ length: frame - st.frame }, (_, i) => st.frame + 1 + i) : [frame];
     } else { steps = [frame]; restart = true; }
@@ -558,7 +560,7 @@ export class DigitalStage {
       e._dispatch(cp, e.pipes.copy, [final.createView(), keep.createView()], W, H);
       final = keep;
     }
-    this.state = { key, frame, out: final, cur };
+    this.state = { key, params, frame, out: final, cur };
     return final;
   }
 

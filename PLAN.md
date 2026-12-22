@@ -159,7 +159,7 @@ Each phase ends with something usable, tested, and shown on the page.
 | 3 ✅ | **VHS + VCR**: FM luma, color-under, tape surface, heads, servo, speeds, generations | Flaws repeat at the same tape spot; bandwidth tests pass |
 | 4 ✅ | **TV**: RF, sync loss, rolling, tearing, snow, mistuning | Healthy = identity; each glitch reachable from one knob |
 | 5 ✅ | **Digital camera + codec**: sensor, DCT, I/P frames, loss, datamosh, Video 1 | The format presets read as their era at a glance |
-| 6 | **Timeline + export**: keyframes, MP4 with audio, GIF, PNG, Viewport | Export frame = preview frame, byte for byte |
+| 6 ✅ | **Timeline + export**: keyframes, MP4 with audio, GIF, PNG, Viewport | Export frame = preview frame, byte for byte |
 | 7 | **Site + looks**: landing page, 20+ bundled looks, share links, README; version the module URLs (an import map) so a deploy never mixes old and new modules from the browser cache | Published on GitHub Pages |
 | 8 | *(optional)* **CLI + MCP**: the engine in Node/Deno with Dawn (`webgpu` package), `render`, `describe`, `looks`, and an MCP server so Claude can build looks | `claude mcp add` works and renders a clip |
 
@@ -335,6 +335,43 @@ the preview, scaling and export-size questions early.
   15-bit; 32.5 → 26.7 dB over 1 → 8 encodes; chains replay exactly.
   Per frame on this Mac: Video call 8.0 ms, Webcam 2.7, Early web 2.3,
   MiniDV 1.9, CD-ROM 0.7.
+
+### Phase 6 notes (done 2026-12-22)
+
+- **Timeline** (`docs/app/timeline.js`, pure): a key is a whole look at a
+  moment on the 30 fps grid, plus the easing to the next one (linear, in,
+  out, in-out, hold). Numbers interpolate, whole-number params round, menus
+  and switches hold. Stills loop over a length you set (up to 60 s); a video
+  brings its own. Changing any control away from a key makes a key there and
+  pauses. Keys drag, move with the arrow keys, go with Delete. Presets and
+  share links carry them (`k=` in the hash). The webcam has no timeline.
+- **Export** (`docs/app/export.js`): PNG at the export scale, PNG of the
+  view, GIF, MP4. The clip runs from its first frame, in order, through the
+  same engine; each picture is read back and handed to the encoder.
+  - *Preview = export*: measured, 0 bytes differ over 15 frames of a still
+    with every stage on and trails, and over 12 frames of a 640 × 480 video.
+  - It holds for a preview that shows every frame. If the preview drops
+    frames, or starts midway, the codec and the phosphor have another past.
+  - The PNG of a frame has no phosphor trail (the tube is redrawn at another
+    size).
+  - Files that do not say their colour space: the browser's player guesses
+    BT.601 or 709 by size, its decoder always 709. The export tells the
+    decoder what the player guessed, and asks for the hardware decoder: a
+    software-decoded frame gets its colour upsampled differently (videos too
+    small for the hardware, like 320 × 240: 1.8/255 on average).
+- **MP4**: H.264 through WebCodecs, else HEVC, AV1 or VP9; muxed by mediabunny
+  (vendored in `docs/vendor`, MPL-2.0, loaded on demand). AAC, MP3 and Opus
+  sound is copied packet by packet, not encoded again; anything else becomes
+  AAC. Video keeps its own frame times.
+- **GIF** (`docs/app/gif.js`, own, in a worker): one median-cut palette per
+  clip (exact when 255 colours are enough), ordered / diffusion / no dither,
+  unchanged pixels transparent, box scaling in linear light. Size estimate
+  from the first five frames (526 KB for a real 524).
+- **Engine**: drawing the same frame twice no longer fades the phosphor's
+  trail, and a jump in time drops it. The codec's stream survives a knob
+  turning, so digital params can be keyframed.
+- Bug the tests caught: the engine refused decoded frames (they have no
+  `readyState`) and a video export repeated the preview's last picture.
 
 ## Licensing and credits
 

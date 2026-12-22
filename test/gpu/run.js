@@ -33,9 +33,10 @@ const results = [];
 const only = process.argv[2] ? new RegExp(process.argv[2], "i") : null;
 async function check(name, fn) {
   if (only && !only.test(name)) return;
-  const t0 = Date.now();
-  try { const note = await fn(); results.push({ name, ok: true }); console.log(`✔ ${name}${note ? ` — ${note}` : ""} (${Date.now() - t0} ms)`); }
+  const t0 = Date.now(); let timer;
+  try { const note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error("timed out after 60 s")), 60000); })]); results.push({ name, ok: true }); console.log(`✔ ${name}${note ? ` — ${note}` : ""} (${Date.now() - t0} ms)`); }
   catch (e) { results.push({ name, ok: false }); console.log(`✖ ${name}\n    ${e.message}`); }
+  finally { clearTimeout(timer); }
 }
 const assert = (c, msg) => { if (!c) throw new Error(msg); };
 
@@ -960,6 +961,246 @@ await check("a video plays through the default look at full speed", async () => 
   assert(fps >= 25, `only ${fps.toFixed(1)} video frames per second reached the page`);
   assert(r.renders >= r.frames * 0.9, `${r.renders} renders for ${r.frames} video frames`);
   return `${fps.toFixed(1)} fps at ${r.screen.join(" × ")}, ${r.renders} renders / ${r.frames} frames`;
+});
+
+// ---- Timeline and export (Phase 6) ----
+// Everything on, everything moving between two keys, trails included.
+const BUSY = `(async () => {
+  const L = await import("/app/look.js"), set = (l, o) => { for (const [k, v] of Object.entries(o)) Object.assign(l[k], v); return l; };
+  const a = set(L.defaultLook(), { digital: { on: true, bitrate: 200, gop: 5, move: "pan", loss: 0.2 }, vcr: { on: true, creases: 0.5 }, tv: { signal: 0.9 }, crt: { scale: 2, persistence: 0.7 } });
+  const b = set(structuredClone(a), { digital: { quality: 10 }, ntsc: { noise: 0.6 }, vcr: { tracking: 0.6 }, tv: { signal: 0.4, vhold: 0.5 }, crt: { curvature: 0.5 } });
+  return { on: true, length: 0.5, keys: [{ t: 0, ease: "in-out", look: a }, { t: 0.4, ease: "linear", look: b }] };
+})()`;
+const SAME = `(a, b) => { if (a.data.length !== b.data.length) return -1; let n = 0; for (let i = 0; i < a.data.length; i++) if (a.data[i] !== b.data[i]) n++; return n; }`;
+// Waits for the page's own loop to draw the current frame.
+const DRAWN = `async (g, want) => { const r = g.stats.rendered; for (let i = 0; i < 200; i++) { await new Promise(requestAnimationFrame); if (g.stats.rendered > r && (want == null || g.engine.frame === want)) return; } throw new Error("the page never drew frame " + want); }`;
+
+await check("persistence: redrawing a frame does not fade its trail, and a jump leaves none", async () => {
+  const r = await page.evaluate(async ([SAME]) => {
+    const g = window.__gl, T = window.__t, same = eval(SAME); await g.setPattern("card");
+    const bright = T.healthy({ crt: { persistence: 0.9 } }), dark = T.healthy({ crt: { persistence: 0.9 }, tv: { brightness: -0.4 } });
+    const at = (f, l) => { g.engine.frame = f; return T.run(l, "final", 2); };
+    g.engine.restart(); const clean = await at(50, dark);
+    g.engine.restart(); await at(49, bright); const trail = await at(50, dark), again = await at(50, dark);
+    g.engine.restart(); await at(3, bright); const jump = await at(50, dark);
+    g.engine.restart(); await at(60, bright); const back = await at(50, dark);
+    return { trail: same(trail, clean), again: same(again, trail), jump: same(jump, clean), back: same(back, clean) };
+  }, [SAME]);
+  assert(r.trail > 10000 && r.again === 0 && r.jump === 0 && r.back === 0, JSON.stringify(r));
+  return "same frame identical, jumps clean";
+});
+
+await check("Export: every frame of a still's clip is the preview's frame, byte for byte", async () => {
+  const r = await page.evaluate(async ([BUSY, SAME, DRAWN]) => {
+    const g = window.__gl, same = eval(SAME), drawn = eval(DRAWN), X = await import("/app/export.js");
+    await g.setPattern("card"); g.setCompare(false); g.setTimeline(await eval(BUSY)); g.setPlaying(false);
+    // the preview, stepped through its own loop, with the tube at the export scale
+    g.engine.setView({ crtScale: 2 }); g.engine.restart();
+    const seen = [];
+    for (let f = 0; f < 15; f++) { g.seek(f / 30); await drawn(g, f); seen.push(await g.engine.readPixels("final")); }
+    const diffs = [];
+    await g.withExport((signal) => X.runClip({ engine: g.engine, source: g.source, look: g.look, timeline: g.timeline, start: 0, end: 0.5, signal,
+      each: async (img, f) => { diffs.push(same(img, seen[f.n])); } }));
+    let moved = 0; for (let i = 1; i < 15; i++) if (same(seen[i], seen[i - 1]) > 1000) moved++;
+    return { diffs, moved, size: [seen[0].width, seen[0].height], back: g.engine.view.crtScale };
+  }, [BUSY, SAME, DRAWN]);
+  assert(r.diffs.length === 15, `${r.diffs.length} frames`);
+  assert(r.diffs.every((d) => d === 0), `bytes that differ per frame: ${r.diffs}`);
+  assert(r.moved === 14, `only ${r.moved} of 14 frames changed`);
+  assert(r.back === 2, "the export left its own view behind");
+  return `15 frames at ${r.size.join(" × ")}, codec + NTSC + VCR + TV + CRT with trails, 0 bytes differ`;
+});
+
+await check("Export: a video's frames match what the preview showed", async () => {
+  const measure = (file) => page.evaluate(async ([BUSY, SAME, file]) => {
+    const g = window.__gl, X = await import("/app/export.js");
+    // as a blob, like a dropped file (the test server cannot seek)
+    await g.loadUrl(URL.createObjectURL(await (await fetch("/fixtures/" + file)).blob()), "clip.mp4");
+    g.setTimeline(await eval(BUSY)); g.setPlaying(false); g.engine.setView({ crtScale: 2 });
+    const v = g.source.element;
+    const seekTo = (f) => new Promise((ok, no) => { setTimeout(() => no(new Error(`seek to frame ${f} showed nothing`)), 4000); v.requestVideoFrameCallback((_, m) => ok(m.mediaTime)); v.currentTime = f / 30 + 0.001; });
+    await seekTo(20); await new Promise((ok) => setTimeout(ok, 200)); g.engine.restart();
+    const seen = [], times = [];
+    for (let f = 0; f < 12; f++) { times.push(await seekTo(f)); for (let i = 0; i < 100 && g.engine.frame !== f; i++) await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
+      seen.push({ src: await g.engine.readPixels("source"), out: await g.engine.readPixels("final"), f: g.engine.frame }); }
+    const clip = await X.openClip(g.source), rows = [];
+    await X.runClip({ engine: g.engine, source: g.source, clip, look: g.look, timeline: g.timeline, start: 0, end: 0.4,
+      each: async (img, f) => { const src = await g.engine.readPixels("source"), s = seen[f.n]; let m = 0, mo = 0, sum = 0, ssum = 0;
+        for (let i = 0; i < src.data.length; i++) { const d = Math.abs(src.data[i] - s.src.data[i]); m = Math.max(m, d); ssum += d; }
+        for (let i = 0; i < img.data.length; i++) { const d = Math.abs(img.data[i] - s.out.data[i]); mo = Math.max(mo, d); sum += d; }
+        rows.push({ f: f.frame, p: s.f, m, mo, mean: sum / img.data.length, smean: ssum / src.data.length }); } });
+    rows[0].distinct = seen.filter((x, i) => i && eval(SAME)(x.src, seen[i - 1].src) > 0).length;
+    return rows;
+  }, [BUSY, SAME, file]);
+  const r = await measure("clip-640x480-30fps.mp4");
+  assert(r[0].distinct === 11, `the clip itself should move: ${r[0].distinct} of 11 frames changed`);
+  assert(r.length === 12, `${r.length} frames`);
+  assert(r.every((x) => x.f === x.p), `frame numbers ${JSON.stringify(r.map((x) => [x.f, x.p]))}`);
+  const src = Math.max(...r.map((x) => x.m)), out = Math.max(...r.map((x) => x.mo)), mean = Math.max(...r.map((x) => x.mean));
+  assert(src === 0, `decoded pictures differ by up to ${src}; output by up to ${out}, mean ${mean.toFixed(3)}`);
+  assert(out === 0, `output differs by up to ${out}, mean ${mean.toFixed(3)}`);
+  // Too small for the hardware decoder: the browser upsamples a software
+  // frame's colour differently, so only colour edges move.
+  const small = await measure("clip-320x240-30fps.mp4"), sm = Math.max(...small.map((x) => x.smean));
+  assert(small.every((x) => x.f === x.p) && sm < 2.5, `software-decoded clip: mean ${sm.toFixed(2)}`);
+  return `640 × 480: 12 frames: decoded picture Δ${src}, final picture Δ${out}; 320 × 240 (software decoder): decoded picture off by ${sm.toFixed(1)}/255 on average`;
+});
+
+await check("Export: the MP4 plays: H.264, every frame, the right length, the source's sound untouched", async () => {
+  const r = await page.evaluate(async () => {
+    const g = window.__gl, X = await import("/app/export.js"), mb = await X.loadMediabunny(), L = await import("/app/look.js");
+    g.setTimeline(null); g.setLook(L.defaultLook());
+    const s = { ...g.exportSettings(), start: 0.5, end: 1.5, timeline: g.timeline, look: g.look, mp4: { quality: "high", loops: 2, audio: true } };
+    s.look = L.setParam(s.look, "crt", "scale", 2);
+    const pics = [], open = async (b) => { const i = new mb.Input({ source: new mb.BlobSource(b), formats: mb.ALL_FORMATS }); return { v: await i.getPrimaryVideoTrack(), a: await i.getPrimaryAudioTrack(), d: await i.computeDuration() }; };
+    const t0 = performance.now(), out = await X.exportMp4(s), ms = performance.now() - t0;
+    await X.runClip({ ...s, clip: await X.openClip(g.source), each: async (img) => { pics.push(img); } });
+    const o = await open(out.blob), src = await open(await g.source.blob());
+    // sound: the packets' bytes, against the source's
+    const packs = async (t) => { const k = new mb.EncodedPacketSink(t), l = []; for await (const p of k.packets()) l.push(p); return l; };
+    const A = await packs(o.a), S = (await packs(src.a)).filter((p) => p.timestamp >= 0.5 - 1e-6 && p.timestamp < 1.5);
+    const eq = A.slice(0, S.length).every((p, i) => p.data.length === S[i].data.length && p.data.every((x, j) => x === S[i].data[j]) && Math.abs(p.timestamp - (S[i].timestamp - 0.5)) < 0.002);
+    // picture: PSNR of decoded frames against what was rendered
+    const c = new OffscreenCanvas(out.w, out.h), x = c.getContext("2d", { willReadFrequently: true }); let n = 0, worst = 99; const ts = [];
+    for await (const f of new mb.VideoSampleSink(o.v).samples()) {
+      ts.push(f.timestamp); f.draw(x, 0, 0); f.close();
+      const d = x.getImageData(0, 0, out.w, out.h).data, p = pics[n % 30]; let e = 0;
+      for (let y = 0; y < out.h; y++) for (let i = 0; i < out.w; i++) { const a = (y * out.w + i) * 4, b = (y * p.width + i) * 4, la = .299 * d[a] + .587 * d[a + 1] + .114 * d[a + 2], lb = .299 * p.data[b] + .587 * p.data[b + 1] + .114 * p.data[b + 2]; e += (la - lb) ** 2; }
+      worst = Math.min(worst, 10 * Math.log10(65025 / (e / (out.w * out.h)))); n++;
+    }
+    const step = ts.slice(1).map((t, i) => t - ts[i]);
+    window.__mp4 = out.blob;
+    const el = document.createElement("video"); el.src = URL.createObjectURL(out.blob); await new Promise((ok, no) => { el.onloadeddata = ok; el.onerror = () => no(new Error("the browser cannot play it")); });
+    return { codec: out.codec, n, d: o.d, w: out.w, h: out.h, audio: [A.length, S.length, eq], worst, step: [Math.min(...step), Math.max(...step)], kb: out.blob.size / 1000, ms, play: el.duration };
+  });
+  assert(r.codec === "avc", `codec ${r.codec}`);
+  assert(r.n === 60, `${r.n} frames`);
+  assert(Math.abs(r.d - 2) < 0.06 && Math.abs(r.play - 2) < 0.06, `length ${r.d}, plays ${r.play}`);
+  assert(r.step[0] > 0.032 && r.step[1] < 0.035, `frame steps ${r.step}`);
+  assert(r.audio[0] === 2 * r.audio[1] && r.audio[1] > 30 && r.audio[2], `sound packets out/source/equal ${r.audio}`);
+  assert(r.worst > 28, `worst frame ${r.worst.toFixed(1)} dB`);
+  return `${r.w} × ${r.h}, 60 frames in ${r.play.toFixed(2)} s, brightness ≥ ${r.worst.toFixed(1)} dB, ${r.audio[0]} sound packets copied bit for bit, ${r.kb.toFixed(0)} KB in ${(r.ms / 1000).toFixed(1)} s`;
+});
+
+await check("Export: the MP4 keeps its colours in the player", async () => {
+  const r = await page.evaluate(async () => {
+    const g = window.__gl, T = window.__t, X = await import("/app/export.js");
+    await g.setPattern("bars");
+    const look = T.healthy({ crt: { on: false }, downscale: { on: false } }), pics = [];
+    const o = { engine: g.engine, source: g.source, look, timeline: { on: false, length: 1, keys: [] }, start: 0, end: 0.5, mp4: { quality: "high", loops: 1, audio: false } };
+    await X.runClip({ ...o, end: 0.04, each: async (i) => { pics.push(i); } });
+    const b = await X.exportMp4(o);
+    await g.loadUrl(URL.createObjectURL(b.blob), "back.mp4"); g.setPlaying(false); g.setLook(look); g.renderNow();
+    const back = await g.engine.readPixels("source"), out = [];
+    for (let k = 0; k < 7; k++) { const x = Math.round((k + 0.5) * b.w / 7), i = (Math.round(b.h * 0.3) * b.w + x) * 4; out.push(Math.max(...[0, 1, 2].map((c) => Math.abs(back.data[i + c] - pics[0].data[i + c])))); }
+    return out;
+  });
+  assert(Math.max(...r) <= 6, `each bar is off by ${r}`);
+  return `bars off by at most ${Math.max(...r)}/255`;
+});
+
+await check("Export: the GIF decodes to the rendered pictures, on time", async () => {
+  const r = await page.evaluate(async () => {
+    const g = window.__gl, T = window.__t, X = await import("/app/export.js"), G = await import("/app/gif.js"), L = await import("/app/look.js");
+    const decode = async (blob) => { const d = new ImageDecoder({ data: await blob.arrayBuffer(), type: "image/gif" }); await d.tracks.ready; await d.completed; const tr = d.tracks.selectedTrack, out = [];
+      for (let i = 0; i < tr.frameCount; i++) { const { image } = await d.decode({ frameIndex: i }); const c = new OffscreenCanvas(image.displayWidth, image.displayHeight), x = c.getContext("2d"); x.drawImage(image, 0, 0); out.push({ us: image.duration, w: c.width, h: c.height, data: x.getImageData(0, 0, c.width, c.height).data }); image.close(); }
+      return { frames: out, loops: tr.repetitionCount }; };
+    // few colours: exact. Two pictures by keyframe: brightness steps on frame 5 of 10.
+    await g.setPattern("bars");
+    const h = T.healthy({ crt: { on: false }, downscale: { on: false } }), h2 = L.setParam(h, "tv", "brightness", 0.2);
+    const tl = { on: true, length: 1, keys: [{ t: 0, ease: "hold", look: h }, { t: 0.5, ease: "hold", look: h2 }] };
+    const o = { engine: g.engine, source: g.source, look: h, timeline: tl, start: 0, end: 1 }, pics = [];
+    await X.runClip({ ...o, each: async (i) => { pics.push(i); } });
+    const a = await X.exportGif({ ...o, gif: { width: 1280, fps: 10, dither: "ordered", loops: 3 } }), da = await decode(a.blob);
+    let exact = 0; da.frames.forEach((f, k) => { const p = pics[k * 3]; if (f.w === p.width && f.data.every((v, i) => v === p.data[i])) exact++; });
+    // many colours: scaled, dithered, noisy
+    await g.setPattern("card");
+    const look = L.setParam(L.defaultLook(), "crt", "scale", 2), q = { ...o, source: g.source, look, timeline: { on: false, length: 1, keys: [] } }, ref = [];
+    await X.runClip({ ...q, each: async (i) => { ref.push(i); } });
+    const res = {};
+    for (const dither of ["none", "ordered", "diffusion"]) {
+      const b = await X.exportGif({ ...q, gif: { width: 240, fps: 30, dither, loops: 0 } }), db = await decode(b.blob); let e = 0, n = 0;
+      db.frames.forEach((f, k) => { const p = G.boxScale(ref[k].data, ref[k].width, ref[k].height, f.w, f.h); for (let i = 0; i < p.length; i++) { e += (p[i] - f.data[i]) ** 2; n++; } });
+      res[dither] = { psnr: 10 * Math.log10(65025 / (e / n)), n: db.frames.length, us: db.frames.reduce((s, f) => s + f.us, 0), kb: b.blob.size / 1000, loops: String(db.loops) };
+    }
+    const est = await X.estimateGif({ ...q, gif: { width: 240, fps: 30, dither: "ordered", loops: 0 } });
+    return { exact, n: da.frames.length, us: da.frames.map((f) => f.us), loops: da.loops, res, est: est / 1000 };
+  });
+  assert(r.n === 10 && r.exact === 10, `${r.exact} of ${r.n} flat-colour frames exact`);
+  assert(r.us.every((u) => u === 100000), `delays ${r.us}`);
+  assert(r.loops === 2, `repeats ${r.loops}, want 2 (plays 3 times)`);
+  for (const [k, v] of Object.entries(r.res)) { assert(v.n === 30 && v.us === 1e6, `${k}: ${v.n} frames, ${v.us} µs`); assert(v.psnr > 28, `${k}: ${v.psnr.toFixed(1)} dB`); assert(v.loops === "Infinity", `loops ${v.loops}`); }
+  assert(Math.abs(r.est / r.res.ordered.kb - 1) < 0.2, `estimate ${r.est.toFixed(0)} KB, real ${r.res.ordered.kb.toFixed(0)} KB`);
+  return `10 flat frames exact; card at 240 px: ${Object.entries(r.res).map(([k, v]) => `${k} ${v.psnr.toFixed(1)} dB ${v.kb.toFixed(0)} KB`).join(", ")}; estimate ${r.est.toFixed(0)} KB`;
+});
+
+await check("Export: the PNG is the frame on screen; cancelling stops and gives the preview back", async () => {
+  const r = await page.evaluate(async ([SAME]) => {
+    const g = window.__gl, X = await import("/app/export.js"), same = eval(SAME);
+    await g.setPattern("sprite"); g.engine.frame = 7; g.engine.setView({ crtScale: 3 }); g.setLook({ ...g.look, crt: { ...g.look.crt, scale: 3, on: true, persistence: 0 } }); g.renderNow();
+    const seen = await g.engine.readPixels("final"), img = await X.exportPng(g.engine, g.look), bmp = await createImageBitmap(await X.pngBlob(img));
+    const c = new OffscreenCanvas(bmp.width, bmp.height), x = c.getContext("2d"); x.drawImage(bmp, 0, 0);
+    const d = { data: x.getImageData(0, 0, c.width, c.height).data };
+    const ac = new AbortController(); let n = 0, msg = "";
+    const src = g.source;
+    try { await X.exportMp4({ ...g.exportSettings(), end: 3, signal: ac.signal, onProgress: () => { if (++n === 5) ac.abort(); } }); } catch (e) { msg = e.message; }
+    return { diff: same(seen, d), n, msg, restored: g.engine.source === src && g.engine.frame === 7 };
+  }, [SAME]);
+  assert(r.diff === 0, `${r.diff} bytes differ`);
+  assert(/cancelled/i.test(r.msg) && r.n <= 6, `${r.msg} after ${r.n} frames`);
+  assert(r.restored, "the engine was not restored");
+  return `PNG exact; cancelled after ${r.n} frames`;
+});
+
+await check("Timeline: the page pins, moves, eases and removes keys, and links carry them", async () => {
+  await page.evaluate(async () => { const g = window.__gl; g.engine.setView({ crtScale: null }); await g.setPattern("card"); g.setTimeline(null); g.setLook((await import("/app/look.js")).defaultLook()); g.freeze(false); });
+  await page.click("#btn-animate");
+  assert(await page.isVisible("#tl-track"), "the track did not open");
+  await page.click("#tl-play");
+  await page.evaluate(() => window.__gl.seek(0)); await page.waitForTimeout(80);
+  await page.click("#tl-key");
+  await page.evaluate(() => window.__gl.seek(2)); await page.waitForTimeout(80);
+  // a control changed away from a key makes one there
+  await page.evaluate(() => { const i = document.getElementById("p-ntsc-noise"); for (const v of [0.5, 0.8, 1]) { i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); } });
+  let tl = await page.evaluate(() => window.__gl.timeline);
+  assert(tl.keys.length === 2 && tl.keys[1].t === 2 && tl.keys[1].look.ntsc.noise === 1, `keys ${JSON.stringify(tl.keys.map((k) => [k.t, k.look.ntsc.noise]))}`);
+  await page.evaluate(() => window.__gl.seek(1)); await page.waitForTimeout(80);
+  const mid = await page.evaluate(() => [window.__gl.look.ntsc.noise, Number(document.getElementById("p-ntsc-noise").value)]);
+  const want = (tl.keys[0].look.ntsc.noise + 1) / 2;
+  assert(Math.abs(mid[0] - want) < 1e-6 && Math.abs(mid[1] - want) < 0.02, `noise at 1 s ${mid}, want ${want}`);
+  await page.selectOption("#tl-ease", "hold"); await page.waitForTimeout(80);
+  assert(await page.evaluate(() => window.__gl.look.ntsc.noise) === tl.keys[0].look.ntsc.noise, "hold did not hold");
+  await page.focus("#tl-keys button:nth-child(2)"); await page.keyboard.press("Shift+ArrowRight");
+  assert(Math.abs((await page.evaluate(() => window.__gl.timeline.keys[1].t)) - 70 / 30) < 1e-6, "arrow keys did not move the key by 10 frames");
+  const url = page.url(), before = await page.evaluate(() => JSON.stringify(window.__gl.timeline));
+  // playing loops at the clip's length
+  await page.fill("#tl-length", "0.5"); await page.keyboard.press("Enter"); await page.click("#tl-play");
+  const frames = await page.evaluate(async () => { const s = new Set(); const t0 = performance.now(); while (performance.now() - t0 < 1200) { await new Promise(requestAnimationFrame); s.add(window.__gl.engine.frame); } return [...s].sort((a, b) => a - b); });
+  assert(frames.length === 15 && frames.at(-1) === 14, `frames seen ${frames}`);
+  const p2 = await browser.newPage(); await p2.goto(url); await p2.waitForFunction(() => window.__gl?.engine);
+  const after = await p2.evaluate(() => JSON.stringify(window.__gl.timeline)); await p2.close();
+  assert(after === before, "the link changed the timeline");
+  await page.focus("#tl-keys button:nth-child(1)"); await page.keyboard.press("Delete");
+  assert(await page.evaluate(() => window.__gl.timeline.keys.length) === 1, "Delete did not remove the key");
+  return "two keys, ease, move, loop of 15 frames, link round-trip";
+});
+
+await check("Export: the dialog saves a file in each format", async () => {
+  await page.evaluate(() => { window.__gl.setTimeline(null); });
+  const got = [];
+  for (const kind of ["mp4", "gif", "png", "view"]) {
+    await page.click("#btn-export"); await page.click(`#ex-kinds label:has(input[value=${kind}])`);
+    if (kind === "mp4" || kind === "gif") await page.fill("#ex-end", "0.5");
+    if (kind === "gif") await page.fill("#ex-width", "160");
+    const [d] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.click("#ex-go")]);
+    const b = await readFile(await d.path()); got.push(`${d.suggestedFilename()} ${(b.length / 1000).toFixed(0)} KB`);
+    const ok = { mp4: b.toString("latin1", 4, 8) === "ftyp", gif: b.toString("latin1", 0, 6) === "GIF89a", png: b[1] === 0x50, view: b[1] === 0x50 }[kind];
+    assert(ok, `${kind}: wrong file header`);
+    await page.waitForFunction(() => document.getElementById("ex-cancel").textContent === "Close");
+    if (kind === "gif") await page.screenshot({ path: join(ROOT, "test-results", "export.png") });
+    await page.click("#ex-cancel");
+  }
+  return got.join(", ");
 });
 
 await check("no console errors during the run", async () => assert(errors.length === 0, errors.join(" | ")));

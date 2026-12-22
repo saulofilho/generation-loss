@@ -12,7 +12,7 @@ export function isVideoFile(file) {
 }
 
 export async function fromFile(file) {
-  if (isVideoFile(file)) return fromVideoUrl(URL.createObjectURL(file), file.name, true);
+  if (isVideoFile(file)) return fromVideoUrl(URL.createObjectURL(file), file.name, file);
   if (!file.type.startsWith("image/") && !/\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(file.name)) {
     throw new Error(`${file.name}: not an image or video this browser can open.`);
   }
@@ -20,13 +20,16 @@ export async function fromFile(file) {
   return { kind: "image", name: file.name, width: bmp.width, height: bmp.height, element: bmp };
 }
 
-export function fromVideoUrl(url, name, ownsUrl = false) {
+// `file`: the Blob behind an object URL (kept for the export, which reads the
+// video frame by frame; without one it fetches the URL again).
+export function fromVideoUrl(url, name, file = null) {
   return new Promise((resolve, reject) => {
     const v = document.createElement("video");
     v.playsInline = true; v.loop = true; v.preload = "auto"; v.crossOrigin = "anonymous";
     v.onloadeddata = () => resolve({
-      kind: "video", name, width: v.videoWidth, height: v.videoHeight, element: v,
-      dispose() { v.pause(); v.removeAttribute("src"); v.load(); if (ownsUrl) URL.revokeObjectURL(url); },
+      kind: "video", name, width: v.videoWidth, height: v.videoHeight, element: v, duration: v.duration,
+      blob: async () => file ?? (await fetch(url)).blob(),
+      dispose() { v.pause(); v.removeAttribute("src"); v.load(); if (file) URL.revokeObjectURL(url); },
     });
     v.onerror = () => reject(new Error(`${name}: this browser cannot decode the video.`));
     v.src = url;

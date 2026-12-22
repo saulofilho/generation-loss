@@ -347,6 +347,8 @@ export class Engine {
     this.crtOut = [null, null];
     this.crtCur = 0;
     this.historyValid = false;
+    this.crtFrame = null;   // the frame crtOut holds, and whether it had a trail behind it
+    this.crtHadPrev = false;
     this.signal = null; // the picture going into the tube
     this.final = null;
     this.outputSize = { w: 0, h: 0 }; // after crop
@@ -369,9 +371,14 @@ export class Engine {
   // keepHistory: a new picture of the same scene (tests of persistence).
   setSource(src, { keepHistory = false } = {}) {
     this.source = src;
-    if (!keepHistory) { this.historyValid = false; this.sourceId++; }  // a new stream: the codec starts over
+    if (!keepHistory) this.restart();
+    this.crtFrame = null;
     if (src) this._upload(true);
   }
+
+  // Forgets everything carried from frame to frame: the phosphor's trail and
+  // the codec's references. The next frame is the first of its stream.
+  restart() { this.historyValid = false; this.crtFrame = null; this.sourceId++; }
 
   _tex(w, h) {
     return this.device.createTexture({
@@ -409,7 +416,8 @@ export class Engine {
     const s = this.source, el = s.element;
     if (s.kind === "image" && !force && this.srcTex) return true;
     let w = s.width, h = s.height;
-    if (s.kind !== "image") {
+    // "frame": one decoded picture, handed over by the export
+    if (s.kind !== "image" && s.kind !== "frame") {
       if (el.readyState < 2 || !el.videoWidth) return false;
       w = el.videoWidth; h = el.videoHeight; s.width = w; s.height = h;
     }
@@ -485,8 +493,15 @@ export class Engine {
         const t = this.crtOut[i];
         if (!t || t.width !== s.w || t.height !== s.h) { t?.destroy(); this.crtOut[i] = this._tex(s.w, s.h); this.historyValid = false; }
       }
+      // The trail belongs to the frame before. Drawing the same frame again
+      // reuses that one, so it does not fade; a jump (back, or far ahead) drops it.
+      const again = this.historyValid && this.crtFrame === this.frame;
+      if (this.crtFrame !== null && (this.frame < this.crtFrame || this.frame > this.crtFrame + 8)) this.historyValid = false;
+      if (again) this.crtCur = 1 - this.crtCur;
       const out = this.crtOut[this.crtCur], prev = this.crtOut[1 - this.crtCur];
-      const hasPrev = this.historyValid && c.persistence > 0;
+      const prevValid = again ? this.crtHadPrev : this.historyValid;
+      const hasPrev = prevValid && c.persistence > 0;
+      this.crtFrame = this.frame; this.crtHadPrev = prevValid;
       d.queue.writeBuffer(this.ubuf.crt, 0, new Float32Array([
         W, H, s.w, s.h,
         c.scanlines, c.bloom, c.softness, MASKS[c.mask] ?? 0,

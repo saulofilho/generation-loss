@@ -37,8 +37,8 @@
       <input type="file" id="preset-file" accept=".json,application/json" hidden>
       <button type="button" id="btn-compare" aria-pressed="false" title="Split the view: the chain on the left, the original on the right">Compare</button>
       <button type="button" id="btn-integer" aria-pressed="false" title="Whole screen pixels per scanline: perfectly even lines, smaller picture">Integer</button>
-      <button type="button" id="btn-animate" disabled title="Keyframes arrive in Phase 6">Animate</button>
-      <button type="button" id="btn-export" class="primary" disabled title="Export arrives in Phase 6">Export</button>
+      <button type="button" id="btn-animate" aria-pressed="false" title="Open the timeline: pin looks to moments">Animate</button>
+      <button type="button" id="btn-export" class="primary" title="Save a PNG, a GIF or an MP4">Export</button>
     </div>
     <div class="themes" role="radiogroup" aria-label="Theme">
       <button type="button" role="radio" data-pick="a" aria-checked="false" title="Signal bench: rack gear and live scopes">A · Bench</button>
@@ -83,10 +83,58 @@
   </aside>
 
   <footer class="tl">
-    <span class="tl-note">Timeline and keyframes arrive in Phase 6.</span>
-    <span class="status" id="status"></span>
+    <div class="tl-track" id="tl-track" hidden>
+      <div class="tl-keys" id="tl-keys" role="group" aria-label="Keys"></div>
+      <input type="range" id="tl-scrub" min="0" max="1" step="any" value="0" aria-label="Playhead">
+    </div>
+    <div class="tl-bar">
+      <span class="tl-note" id="tl-note">Press Animate to pin looks to moments.</span>
+      <div class="tl-tools" id="tl-tools" hidden>
+        <button type="button" id="tl-play" aria-pressed="true">Pause</button>
+        <span class="counter" id="tl-time">0:00.00</span>
+        <button type="button" id="tl-key" title="Pin the look at the playhead, or remove the key that is there">Add key</button>
+        <label>Ease <select id="tl-ease" title="How the look travels from this key to the next">
+          <option value="linear">Linear</option><option value="in">In</option><option value="out">Out</option><option value="in-out">In-out</option><option value="hold">Hold</option></select></label>
+        <label>Length <input type="text" inputmode="decimal" id="tl-length" class="num"> s</label>
+        <button type="button" id="tl-clear">Clear</button>
+      </div>
+      <span class="status" id="status"></span>
+    </div>
   </footer>
 </div>
+
+<dialog class="export" id="export" aria-labelledby="export-h">
+  <form id="export-form" method="dialog">
+    <h2 id="export-h">Export</h2>
+    <fieldset class="kinds" id="ex-kinds">
+      <legend>File</legend>
+      <label><input type="radio" name="kind" value="mp4"><span>MP4 video</span></label>
+      <label><input type="radio" name="kind" value="gif"><span>GIF</span></label>
+      <label><input type="radio" name="kind" value="png"><span>PNG frame</span></label>
+      <label><input type="radio" name="kind" value="view"><span>PNG of the view</span></label>
+    </fieldset>
+    <fieldset class="opts" id="ex-opts">
+      <legend>Settings</legend>
+      <label data-for="mp4 gif">Start <span><input class="num" type="text" inputmode="decimal" id="ex-start"> s</span></label>
+      <label data-for="mp4 gif">End <span><input class="num" type="text" inputmode="decimal" id="ex-end"> s</span></label>
+      <label data-for="mp4 gif png">Export scale <span><input class="num" type="number" min="2" max="8" step="1" id="ex-scale"> ×</span></label>
+      <label data-for="mp4">Quality <select id="ex-quality"><option value="small">Small file</option><option value="good" selected>Good</option><option value="high">High</option></select></label>
+      <label data-for="mp4">Times to play <input class="num" type="number" min="1" max="20" step="1" value="1" id="ex-loops"></label>
+      <label data-for="mp4" id="ex-audio-row">Keep the sound <input type="checkbox" id="ex-audio" checked></label>
+      <label data-for="gif">Width <span><input class="num" type="number" min="16" max="1280" step="1" value="480" id="ex-width"> px</span></label>
+      <label data-for="gif">Frames per second <select id="ex-fps"><option>10</option><option selected>15</option><option>30</option></select></label>
+      <label data-for="gif">Dither <select id="ex-dither"><option value="ordered">Ordered</option><option value="diffusion">Diffusion</option><option value="none">None</option></select></label>
+      <label data-for="gif">Loops, 0 = forever <input class="num" type="number" min="0" max="100" step="1" value="0" id="ex-gifloops"></label>
+    </fieldset>
+    <p class="ex-info" id="ex-info" aria-live="polite"></p>
+    <progress id="ex-progress" max="1" value="0" hidden></progress>
+    <div class="ex-act">
+      <button type="button" id="ex-estimate">Estimate size</button>
+      <button type="button" id="ex-cancel">Close</button>
+      <button type="submit" id="ex-go" class="go">Export</button>
+    </div>
+  </form>
+</dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
